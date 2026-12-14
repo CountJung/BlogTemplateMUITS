@@ -16,3 +16,25 @@ test('process crash leaves its lock visible for operator recovery; diagnostics n
  if(process.platform === 'win32') assert.equal(child.status,1); else assert.equal(child.signal,'SIGKILL');
  const report=inspectStorage(scratch);assert.equal(report.locked,true);assert.equal(Number.isSafeInteger(report.lockOwner.pid),true);assert.equal(fs.existsSync(path.join(scratch,'data/.write-lock/owner.json')),true);
 });
+
+test('post diagnostics stop at a linked content directory and count only the real posts tree', () => {
+  const normal = path.join(scratch, 'normal');
+  const linked = path.join(scratch, 'linked');
+  const content = path.join(normal, 'content');
+  const dated = path.join(content, 'posts/2026/12/14');
+  fs.mkdirSync(dated, { recursive: true });
+  fs.writeFileSync(path.join(dated, 'post.md'), 'Synthetic');
+  fs.writeFileSync(path.join(dated, 'invalid.json'), '{broken');
+  fs.writeFileSync(path.join(content, 'unrelated.md'), 'Ignore');
+  fs.mkdirSync(linked);
+  fs.symlinkSync(content, path.join(linked, 'content'), 'junction');
+  const viaLink = inspectStorage(linked);
+  assert.deepEqual(viaLink.symlinks, ['content']);
+  assert.equal(viaLink.postFiles, 0);
+  assert.equal(viaLink.jsonFiles, 0);
+  assert.deepEqual(viaLink.invalidJson, []);
+  const direct = inspectStorage(normal);
+  assert.equal(direct.postFiles, 1);
+  assert.deepEqual(direct.invalidJson, ['content/posts/2026/12/14/invalid.json']);
+  assert.equal(fs.readFileSync(path.join(dated, 'invalid.json'), 'utf8'), '{broken');
+});

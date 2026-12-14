@@ -10,6 +10,11 @@ export function inspectStorage(root = process.cwd()) {
     try {
       const stat = fs.lstatSync(/* turbopackIgnore: true */ file);
       if (stat.isSymbolicLink()) { result.symlinks.push(relative); return; }
+      if (relative === 'content') {
+        if (stat.isDirectory()) visit('content/posts');
+        else result.errors.push(relative);
+        return;
+      }
       if (relative === 'data/.write-lock') result.locked = true;
       if (stat.isDirectory()) {
         for (const name of fs.readdirSync(/* turbopackIgnore: true */ file)) visit(path.posix.join(relative, name));
@@ -28,6 +33,6 @@ export function inspectStorage(root = process.cwd()) {
       }
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') result.errors.push(relative); }
   };
-  visit('data'); visit('content/posts');
+  visit('data'); visit('content');
   return result;
 }

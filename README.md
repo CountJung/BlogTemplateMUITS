@@ -46,7 +46,7 @@ npm.cmd run preview
 Windows 외 환경에서는 `npm`을 사용한다.
 
 실행 결과와 미검증 조건은 [검증 기록](docs/verification.md)을 확인한다.
-배포 전 결정과 외부 설정 작업은 [TODO](docs/TODO.md)에 남긴다.
+배포 전 결정과 외부 설정 작업은 [대기 조건](docs/PENDING.md)을 확인한다.
 
 ## VS Code 디버깅
 
@@ -66,8 +66,9 @@ F5 전에 이 프로젝트의 `npm run dev`를 따로 실행하지 않는다.
 - [문서 등록부·에이전트 지침](AGENTS.md)
 - [운영 및 개발 안내](docs/operations.md): 환경, 저장소 구조, 권한과 개발 규칙
 - [우선순위 TODO](docs/TODO.md): 남은 작업과 완료 조건
+- [외부 확인 대기](docs/PENDING.md): 담당자·재개 조건과 다음 확인
 - [검증 기록](docs/verification.md): 코드 상태, 절차, 결과, 미검증 경계
 - [과거 자료 색인](docs/history/README.md): 초기 요구사항과 이전 보고서
 
-현재 저장소에는 Docker 배포 설정과 라이선스 파일이 없다. 라이선스 선택과 배포 환경은
-[TODO](docs/TODO.md)에서 별도로 관리한다.
+이 프로젝트는 [MIT 라이선스](LICENSE)를 사용한다. Docker 배포 설정은 저장소에 포함하지 않는다.
+실제 배포 환경의 [확인 조건](docs/PENDING.md)을 참고한다.
