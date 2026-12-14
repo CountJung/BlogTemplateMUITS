@@ -13,120 +13,132 @@ function getDateBasedPath(date: string): string {
   return path.join(postsDirectory, year, month, day);
 }
 
-// 모든 마크다운 파일을 재귀적으로 찾기
-function findAllMarkdownFiles(dir: string): string[] {
-  if (!fs.existsSync(/* turbopackIgnore: true */ dir)) {
-    return [];
+type PostFile = { fullPath: string; signature: string };
+type PostMeta = Omit<BlogPost, 'content' | 'attachments'>;
+type SearchEntry = PostMeta & { terms: string[] };
+
+let paths = new Map<string, PostFile>();
+let searchIndex = new Map<string, { signature: string; entry: SearchEntry }>();
+
+function inspect(file: string) {
+  return fs.lstatSync(/* turbopackIgnore: true */ file, { bigint: true, throwIfNoEntry: false });
+}
+
+function signature(stat: fs.BigIntStats): string {
+  return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+}
+
+// Check ancestors from the top down, before following any cached or new path.
+function safeDirectory(dir: string, allowMissing = false): boolean {
+  let current = process.cwd();
+  for (const part of path.relative(current, dir).split(path.sep)) {
+    current = path.join(/* turbopackIgnore: true */ current, part);
+    const stat = inspect(current);
+    if (!stat) return allowMissing;
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
   }
+  return true;
+}
 
-  let files: string[] = [];
-  const items = fs.readdirSync(/* turbopackIgnore: true */ dir);
-
-  for (const item of items) {
-    const fullPath = path.join(dir, item);
-    const stat = fs.lstatSync(/* turbopackIgnore: true */ fullPath);
-    if (stat.isSymbolicLink()) continue;
-
-    if (stat.isDirectory()) {
-      // 하위 디렉토리 재귀 탐색
-      files = files.concat(findAllMarkdownFiles(fullPath));
-    } else if (item.endsWith('.md')) {
-      files.push(fullPath);
+function scanPosts(): PostFile[] {
+  const files: PostFile[] = [];
+  const next = new Map<string, PostFile>();
+  function visit(dir: string) {
+    for (const name of fs.readdirSync(/* turbopackIgnore: true */ dir)) {
+      const fullPath = path.join(dir, name);
+      const stat = inspect(fullPath);
+      if (!stat || stat.isSymbolicLink()) continue;
+      if (stat.isDirectory()) visit(fullPath);
+      else if (stat.isFile() && name.endsWith('.md')) {
+        const file = { fullPath, signature: signature(stat) };
+        files.push(file);
+        const id = name.slice(0, -3);
+        if (!next.has(id)) next.set(id, file); // Preserve first-match traversal order.
+      }
     }
   }
-
+  if (safeDirectory(postsDirectory)) visit(postsDirectory);
+  paths = next;
   return files;
 }
 
-// ID로 게시글 파일 경로 찾기 (전체 폴더 검색)
 function findPostPath(id: string): string | null {
   if (!isValidPostId(id)) return null;
-  const allFiles = findAllMarkdownFiles(postsDirectory);
-  const targetFile = `${id}.md`;
-  
-  for (const filePath of allFiles) {
-    if (path.basename(filePath) === targetFile) {
-      return filePath;
-    }
+  const cached = paths.get(id);
+  if (cached && safeDirectory(path.dirname(cached.fullPath))) {
+    const stat = inspect(cached.fullPath);
+    if (stat?.isFile() && signature(stat) === cached.signature) return cached.fullPath;
   }
-  
-  return null;
+  scanPosts();
+  return paths.get(id)?.fullPath ?? null;
 }
 
-// 모든 게시글 가져오기 (재귀적으로 모든 하위 폴더 탐색)
+function readPost(fullPath: string, fallbackDate = new Date().toISOString().slice(0, 10)): BlogPost {
+  const raw = fs.readFileSync(/* turbopackIgnore: true */ fullPath, 'utf8');
+  // Disable gray-matter's global cache of mutable front matter and old revisions.
+  const { data, content } = matter(raw, {});
+  return {
+    id: path.basename(fullPath, '.md'),
+    title: data.title || '',
+    author: data.author || 'Unknown',
+    date: data.date || fallbackDate,
+    tags: data.tags || [],
+    views: data.views || 0,
+    content,
+    excerpt: data.excerpt || content.substring(0, 200) + '...',
+    ...data,
+  };
+}
+
+function newestFirst(a: PostMeta, b: PostMeta): number {
+  const timestamp = (id: string) => parseInt(id.slice(id.lastIndexOf('-') + 1)) || 0;
+  return b.date.localeCompare(a.date) || timestamp(b.id) - timestamp(a.id);
+}
+
 export function getAllPosts(): BlogPost[] {
-  // content/posts 디렉토리가 없으면 빈 배열 반환
-  if (!fs.existsSync(/* turbopackIgnore: true */ postsDirectory)) {
-    return [];
-  }
-
-  const allFiles = findAllMarkdownFiles(postsDirectory);
-  const allPostsData = allFiles.map((fullPath): BlogPost => {
-    const fileName = path.basename(fullPath);
-    const id = fileName.replace(/\.md$/, '');
-    const fileContents = fs.readFileSync(/* turbopackIgnore: true */ fullPath, 'utf8');
-    const matterResult = matter(fileContents);
-
-    return {
-      id,
-      title: matterResult.data.title || '',
-      author: matterResult.data.author || 'Unknown',
-      date: matterResult.data.date || new Date().toISOString().split('T')[0],
-      tags: matterResult.data.tags || [],
-      views: matterResult.data.views || 0,
-      content: matterResult.content,
-      excerpt: matterResult.data.excerpt || matterResult.content.substring(0, 200) + '...',
-      ...matterResult.data,
-    };
-  });
-
-  // 날짜순으로 정렬 (최신순)
-  return allPostsData.sort((a, b) => {
-    // 먼저 날짜로 비교
-    const dateCompare = b.date.localeCompare(a.date);
-    if (dateCompare !== 0) {
-      return dateCompare;
-    }
-    
-    // 날짜가 같으면 ID의 타임스탬프로 비교 (ID는 보통 title-timestamp 형식)
-    // 타임스탬프 추출 (마지막 하이픈 뒤의 숫자)
-    const getTimestamp = (id: string): number => {
-      const parts = id.split('-');
-      const lastPart = parts[parts.length - 1];
-      const timestamp = parseInt(lastPart);
-      return isNaN(timestamp) ? 0 : timestamp;
-    };
-    
-    return getTimestamp(b.id) - getTimestamp(a.id);
-  });
+  return scanPosts().map(file => readPost(file.fullPath)).sort(newestFirst);
 }
 
-// 특정 게시글 가져오기 (전체 폴더에서 검색)
+// Process-local only. Never store a session, effective permissions or attachments here.
+export function getPostSearchEntries(): SearchEntry[] {
+  const next = new Map<string, { signature: string; entry: SearchEntry }>();
+  const today = new Date().toISOString().slice(0, 10);
+  const entries = scanPosts().map(({ fullPath, signature }) => {
+    let item = searchIndex.get(fullPath);
+    if (item?.signature !== signature) {
+      const { id, title, author, authorEmail, date, tags, views, excerpt, content } = readPost(fullPath, '');
+      const terms = [title, author, content].map(value => String(value).toLocaleLowerCase());
+      item = { signature, entry: { id, title, author, authorEmail, date, tags, views, excerpt, terms } };
+    }
+    next.set(fullPath, item);
+    const { entry } = item;
+    return { ...entry, date: entry.date || today, tags: [...entry.tags], terms: [...entry.terms] };
+  });
+  searchIndex = next;
+  return entries.sort(newestFirst);
+}
+
+// Always re-read the source for details and ownership checks.
 export function getPostById(id: string): BlogPost | null {
   try {
     const fullPath = findPostPath(id);
-    
-    if (!fullPath || !fs.existsSync(/* turbopackIgnore: true */ fullPath)) {
-      return null;
-    }
-
-    const fileContents = fs.readFileSync(/* turbopackIgnore: true */ fullPath, 'utf8');
-    const matterResult = matter(fileContents);
-
-    return {
-      id,
-      title: matterResult.data.title || '',
-      author: matterResult.data.author || 'Unknown',
-      date: matterResult.data.date || new Date().toISOString().split('T')[0],
-      tags: matterResult.data.tags || [],
-      views: matterResult.data.views || 0,
-      content: matterResult.content,
-      excerpt: matterResult.data.excerpt || matterResult.content.substring(0, 200) + '...',
-      ...matterResult.data,
-    };
+    return fullPath ? readPost(fullPath) : null;
   } catch (error) {
     console.error('Error reading post:', error);
     return null;
+  }
+}
+
+function writePost(fullPath: string, contents: string) {
+  atomicWriteText(fullPath, contents);
+  searchIndex.delete(fullPath);
+  const id = path.basename(fullPath, '.md');
+  paths.delete(id);
+  try {
+    const stat = inspect(fullPath);
+    if (stat?.isFile()) paths.set(id, { fullPath, signature: signature(stat) });
+  } catch {
+    // The write is committed. Fall back to a scan on the next lookup.
   }
 }
 
@@ -134,27 +146,21 @@ export function getPostById(id: string): BlogPost | null {
 export function incrementViews(id: string): PostSaveResult {
   try {
     return withStoreLock(() => {
-      const post = getPostById(id);
-    
-      if (!post) {
-        return { success: false, error: 'Post not found' };
-      }
-
       const fullPath = findPostPath(id);
       if (!fullPath) {
         return { success: false, error: 'Post file not found' };
       }
 
       const fileContents = fs.readFileSync(/* turbopackIgnore: true */ fullPath, 'utf8');
-      const matterResult = matter(fileContents);
+      const matterResult = matter(fileContents, {});
 
       // 조회수 증가
       const newViews = (matterResult.data.views || 0) + 1;
       matterResult.data.views = newViews;
 
       // 파일 저장
-      const fileContent = matter.stringify(matterResult.content, matterResult.data);
-      atomicWriteText(fullPath, fileContent);
+      const fileContent = matter.stringify(matterResult.content, matterResult.data, {});
+      writePost(fullPath, fileContent);
 
       return { success: true, id };
     });
@@ -215,17 +221,14 @@ export function savePost(postData: PostFormData): PostSaveResult {
       // 날짜 기반 폴더 경로 생성 (YYYY/MM/DD)
       const datePath = getDateBasedPath(postDate);
     
-      // 디렉토리가 없으면 생성
-      if (!fs.existsSync(/* turbopackIgnore: true */ datePath)) {
-        fs.mkdirSync(/* turbopackIgnore: true */ datePath, { recursive: true });
-      }
-
+      if (!safeDirectory(datePath, true)) return { success: false, error: 'Unsafe post directory' };
       const fullPath = path.join(datePath, `${id}.md`);
+      if (inspect(fullPath)) return { success: false, error: 'Post already exists' };
     
       // Front matter와 content를 결합 (date 포함)
-      const fileContent = matter.stringify(content, { ...frontmatter, date: postDate });
+      const fileContent = matter.stringify(content, { ...frontmatter, date: postDate }, {});
     
-      atomicWriteText(fullPath, fileContent);
+      writePost(fullPath, fileContent);
     
       return { success: true, id };
     });
@@ -254,9 +257,9 @@ export function updatePost(id: string, postData: PostFormData): PostSaveResult {
       Object.assign(frontmatter, { id, author: current.author, ...(current.authorEmail ? { authorEmail: current.authorEmail } : {}), date: current.date, views: current.views });
     
       // Front matter와 content를 결합
-      const fileContent = matter.stringify(content, frontmatter);
+      const fileContent = matter.stringify(content, frontmatter, {});
     
-      atomicWriteText(fullPath, fileContent);
+      writePost(fullPath, fileContent);
     
       return { success: true, id };
     });
@@ -285,6 +288,8 @@ export function deletePost(id: string, expectedOwnerEmail?: string): PostSaveRes
 
       // 게시글 파일 삭제
       fs.unlinkSync(/* turbopackIgnore: true */ fullPath);
+      paths.delete(id);
+      searchIndex.delete(fullPath);
       return { success: true };
     });
   } catch (error) {

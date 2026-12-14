@@ -1,15 +1,15 @@
 import type { BlogPost, PostSummary } from '../types/blog';
-import { getAllPosts } from './posts';
+import { getPostSearchEntries } from './posts';
 import { getUserPermissions } from './admin';
 import { isSafeUploadPath } from './validation';
 
-export function canManagePost(post: BlogPost, email?: string | null): boolean {
+export function canManagePost(post: Pick<BlogPost, 'authorEmail'>, email?: string | null): boolean {
   if (!email) return false;
   const permissions = getUserPermissions(email);
   return permissions.canDelete || (permissions.canWrite && post.authorEmail === email);
 }
 
-export function toPostSummary(post: BlogPost, email?: string | null): PostSummary {
+export function toPostSummary(post: Omit<BlogPost, 'content' | 'attachments'>, email?: string | null): PostSummary {
   return { id: post.id, title: post.title, author: post.author, date: post.date,
     excerpt: post.excerpt, tags: post.tags, views: post.views, canManage: canManagePost(post, email) };
 }
@@ -28,12 +28,11 @@ export function toPublicPost(post: BlogPost): BlogPost {
 }
 
 export function getPublicPostPage(query: { page?: unknown; q?: unknown; tag?: unknown }, email?: string | null) {
-  const allPosts = getAllPosts();
+  const allPosts = getPostSearchEntries();
   const search = typeof query.q === 'string' ? query.q.slice(0, 200) : '';
   const tag = typeof query.tag === 'string' ? query.tag.slice(0, 100) : '';
   const term = search.toLocaleLowerCase();
-  const matches = allPosts.filter(post => (!term || [post.title, post.author, post.content].some(
-    value => value.toLocaleLowerCase().includes(term))) && (!tag || post.tags.includes(tag)));
+  const matches = allPosts.filter(post => (!term || post.terms.some(value => value.includes(term))) && (!tag || post.tags.includes(tag)));
   const postsPerPage = 10;
   const totalPages = Math.max(1, Math.ceil(matches.length / postsPerPage));
   const requestedPage = typeof query.page === 'string' && /^\d+$/.test(query.page) ? Number(query.page) : 1;
