@@ -7,6 +7,7 @@
 | [README.md](README.md) | 진입점과 빠른 실행 |
 | [docs/operations.md](docs/operations.md) | 현재 운영·개발 규칙과 구조 |
 | [docs/TODO.md](docs/TODO.md) | 열린 작업 ID·남은 일·완료 조건 |
+| [docs/PENDING.md](docs/PENDING.md) | 외부 확인 대기·담당·복귀 조건 |
 | [docs/verification.md](docs/verification.md) | 조사와 검증의 근거, 완료 이력 |
 | [docs/history/README.md](docs/history/README.md) | 기존 고유 자료의 보존과 위치 안내 |
 

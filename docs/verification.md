@@ -294,7 +294,7 @@ audit 결과는 조회 시점의 알려진 취약점 기준이며 모든 보안 
 `not allowed` 메시지, 합성 PNG에 대해 200과 `image/*` Content-Type을 확인했다.
 정상 PNG 허용과 기본 SVG 거부 정책의 회귀이며 공지의 우회 payload나 공격 재현 검사는 아니다.
 실제 브라우저·운영 프록시·운영 이미지 endpoint 및 실제 Google OAuth는 검증하지 않았다.
-배포 버전·환경과 실제 운영 확인은 [OPS-001·OPS-002](TODO.md)에 남긴다.
+배포 버전·환경과 실제 운영 확인은 [OPS-001](PENDING.md#ops-001)·[OPS-002](TODO.md#ops-002)에 남긴다.
 
 이번 결과는 `/tmp/blog-{test,lint,type,build,http}-20261117.log`의 실행 기록과 대조했다.
 이전 회차의 성공 수치를 이번 검증으로 재사용하지 않았다.
@@ -450,7 +450,7 @@ Node.js 26.13.1/npm 12.2.3을 사용했다. 운영 데이터·NAS·실제 Google
 - Windows에서 `main`을 `ba7bc2e` → `713c217`로 fast-forward했다. 기존 로컬 `next-env.d.ts` 변경은 제외했다.
 - `npm audit --package-lock-only --omit=dev` 0건. 개발 의존성 포함 시 종료 코드 1,
   cross-spawn 7.0.6(critical)·minimatch 11.0.9(low) 두 패키지에 경고가 있어 [DEP-003](#dep-003)에 등록했다.
-- Next.js 16.4.6의 공지 대조는 [OPS-001](TODO.md#ops-001), 캐시 분리 추가 검증은 [OPS-002](TODO.md#ops-002),
+- Next.js 16.4.6의 공지 대조는 [OPS-001](#ops-001), 캐시 분리 추가 검증은 [OPS-002](TODO.md#ops-002),
   안정판 전환 검토는 [DEP-004](TODO.md#dep-004)에 구분했다. 의존성 변경·운영 접속·배포는 하지 않았다.
 - `713c217`의 격리 사본에서 Node.js 26.13.1/npm 12.2.3으로 `npm ci --ignore-scripts`와
   `npm run build` 통과(정적 페이지 9/9). 단위·HTTP 회귀 및 standalone 빌드는 이번에 재실행하지 않았다.
@@ -492,3 +492,14 @@ Node.js 26.13.1/npm 12.2.3을 사용했다. 운영 데이터·NAS·실제 Google
   `EBUSY`로 실패했다. Windows에서 임시 작업 폴더를 쓰는 세 테스트의 tsx 등록 전 esbuild 워커를 끈다.
   `TSX_DISABLE_CACHE=1`로 인증 테스트의 정리 실패를 재현했고, 변경 후 같은 조건의
   인증·권한·저장 테스트는 모두 통과했다. 정리 오류를 무시하거나 운영 동작을 변경하지 않았다.
+
+## OPS-001
+
+- 2026-12-14 · `6aa1959`과 같은 소스·잠금 파일로 Windows에서 일반·standalone 빌드 각각 9/9.
+  잠금 파일, 일반 실행의 `node_modules/next/package.json`, 패키징 후
+  `.next-standalone/standalone/node_modules/next/package.json` 모두 16.4.6이었다.
+- [공식 공지](https://github.com/vercel/next.js/security/advisories) 중 11월 3일 공지 7건
+  ([SVG 처리](https://github.com/advisories/GHSA-7qx7-33qx-rqx2) 포함)의 16.x 수정판은 16.4.5,
+  [자체 호스팅 ISR](https://github.com/advisories/GHSA-4jqv-mc3x-m676)과
+  [사용자 간 캐시 혼선](https://github.com/advisories/GHSA-mcj8-r9mp-w47p)은 16.3.8이다.
+  이 후보는 해당 범위 밖이다. [운영 버전·리디렉션](PENDING.md#ops-001)은 미확인이다.
