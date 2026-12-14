@@ -444,3 +444,15 @@ Node.js 26.13.1/npm 12.2.3을 사용했다. 운영 데이터·NAS·실제 Google
 
 문서 내용 검토에서는 코드·실측 근거와 서술의 일치, 기존 기록의 보존 및 PERF-002의 미완료 경계를 확인했다.
 원본 docs-canon 검사기는 사용할 수 없었고, 변경 문서의 링크·앵커·표와 등록부 경로만 제한 검사했다.
+
+## 2026-12-14 Next.js 보안 점검과 TODO 갱신
+
+- Windows에서 `main`을 `ba7bc2e` → `713c217`로 fast-forward했다. 기존 로컬 `next-env.d.ts` 변경은 제외했다.
+- `npm audit --package-lock-only --omit=dev` 0건. 개발 의존성 포함 시 종료 코드 1,
+  cross-spawn 7.0.6(critical)·minimatch 11.0.9(low) 두 패키지에 경고가 있어 [DEP-003](TODO.md#dep-003)에 등록했다.
+- Next.js 16.4.6의 공지 대조는 [OPS-001](TODO.md#ops-001), 캐시 분리 추가 검증은 [OPS-002](TODO.md#ops-002),
+  안정판 전환 검토는 [DEP-004](TODO.md#dep-004)에 구분했다. 의존성 변경·운영 접속·배포는 하지 않았다.
+- `713c217`의 격리 사본에서 Node.js 26.13.1/npm 12.2.3으로 `npm ci --ignore-scripts`와
+  `npm run build` 통과(정적 페이지 9/9). 단위·HTTP 회귀 및 standalone 빌드는 이번에 재실행하지 않았다.
+- 문서 형식 검사와 갱신 ID 4개의 상단 배치·상세 링크 검사에서 오류·경고 0건.
+  TODO 커밋 `9f295df`를 푸시한 뒤 `git ls-remote`로 GitHub `main`과 일치함을 확인했다.
