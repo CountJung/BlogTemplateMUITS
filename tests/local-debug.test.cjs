@@ -45,3 +45,10 @@ test('production start and synthetic preview are separate commands and build out
   assert.match(read('scripts/build.cjs'), /BLOG_STANDALONE_BUILD: standalone \? '1' : '0'/);
   assert.match(read('tests/http-smoke.cjs'), /root, '\.next-standalone\/standalone'/);
 });
+
+test('development keeps the repository in control of AGENTS.md', () => {
+  require('tsx/cjs');
+  const config = require('../next.config.ts').default;
+  assert.equal(config.agentRules, false);
+  assert.equal(config.experimental?.agentUpgrade, false);
+});

@@ -5,7 +5,7 @@ Next.js Pages Router, Material UI, NextAuth Google OAuth를 사용하는 파일 
 
 ## 시작하기
 
-이 프로젝트의 로컬 기준은 Node.js 26.13.1 LTS와 npm 12.2.3이다.
+이 프로젝트의 기준은 Node.js 26.15.0 LTS, npm 12.2.3, Next.js 16.5.1이다.
 Volta는 프로젝트 안에서 [package.json](package.json)의 고정 버전을 사용한다.
 Volta가 없다면 같은 버전을 설치한다. 의존성 잠금 기준은 [package-lock.json](package-lock.json)이다.
 
@@ -71,4 +71,4 @@ F5 전에 이 프로젝트의 `npm run dev`를 따로 실행하지 않는다.
 - [과거 자료 색인](docs/history/README.md): 초기 요구사항과 이전 보고서
 
 이 프로젝트는 [MIT 라이선스](LICENSE)를 사용한다. Docker 배포 설정은 저장소에 포함하지 않는다.
-실제 배포 환경의 [확인 조건](docs/PENDING.md)을 참고한다.
+[NAS 컨테이너 준비](docs/operations.md#nas-컨테이너-준비)와 실제 배포 환경의 [확인 조건](docs/PENDING.md)을 참고한다.

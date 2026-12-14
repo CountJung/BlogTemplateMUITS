@@ -3,7 +3,9 @@ import type { NextConfig } from 'next'
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
-  agentRules: false, // The repository owns its AGENTS.md.
+  // Both options independently control managed sections in AGENTS.md.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   ...(process.env.BLOG_STANDALONE_BUILD === '1' ? { output: 'standalone' as const, distDir: '.next-standalone' } : {}),
   // Mutable storage and secrets are supplied at runtime, never packaged as traced assets.
   outputFileTracingExcludes: {

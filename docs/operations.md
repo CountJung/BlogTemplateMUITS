@@ -219,6 +219,30 @@ MUI 컴포넌트와 반응형 동작은 실제 화면에서 확인하며
 후보에서 보고 전용 위반이 있어도 기능 검사는 통과할 수 있다. [검증 기록](verification.md#csp-001)을 함께 본다.
 실제 로그인·MUI·Markdown·외부 콘텐츠 호환을 확인하기 전 강제 정책으로 취급하지 않는다.
 
+## Next.js 보안 업데이트 점검
+
+개발 서버가 저장소의 `AGENTS.md`를 수정하지 않도록 `agentRules`와
+[`experimental.agentUpgrade`](https://nextjs.org/docs/app/api-reference/config/next-config-js/agentUpgrade)를
+각각 끈다. 이 설정은 개발·빌드 CLI와 개발 화면의 보안 업그레이드 알림도 끈다.
+정기 점검과 배포 전에는 담당자가 다음을 직접 확인한다.
+
+1. `npm audit`, `npm audit --omit=dev`, `npm outdated`로 전체·운영 의존성과 새 버전을 확인한다.
+2. `npm ls next react react-dom`과 실제 배포 버전을 [Next.js 보안 공지](https://github.com/vercel/next.js/security/advisories)와 대조한다.
+   감사 0건만으로 운영 환경까지 안전하다고 판단하지 않는다.
+3. 영향 범위에 들면 [운영 확인](PENDING.md#ops-001) 기준으로 업데이트 후 두 빌드와 HTTP 검사를 다시 실행한다.
+
+## NAS 컨테이너 준비
+
+- [프로젝트 기준](../README.md#시작하기)과 일치하는 Linux Node.js 이미지와 npm을 사용한다.
+  실제 컨테이너에서 `node -v`, `npm -v`, `uname -m`, `ldd --version`으로 버전·CPU·libc를 확인한다.
+  빌드와 실행의 CPU·libc를 맞춘다. [sharp 지원 조건](https://sharp.pixelplumbing.com/install/)도 대조한다.
+- Windows의 `node_modules`나 빌드 결과를 복사하지 않는다. Linux에서 잠금 파일로 `npm ci`를 실행하고
+  선택적 의존성을 제외하지 않는다. `npm ls next sharp`와 해당 아키텍처의 SWC·이미지 모듈을 확인한다.
+  일반·standalone 빌드 및 합성 HTTP 검사를 각각 실행한다. 실행 단계에도 필요한 정적 파일을 포함한다.
+- 앱의 작업 폴더를 기준으로 `content/posts`, `data`(업로드 포함), `logs`, 필요 시 기존 `public/uploads`를
+  별도 보존한다. ISR 캐시 쓰기·권한·백업·복구와 인증 환경변수·정상 HTTPS 호스트를 점검한다.
+  기존 운영 자료를 검증용으로 덮어쓰지 않는다. 실제 컨테이너 적용은 [운영 확인](PENDING.md#ops-002) 후 별도 진행한다.
+
 ## 운영 반영 경계
 
 이 저장소 변경이 운영 반영을 뜻하지 않는다. 운영 배포 버전과 프록시 설정을 확인한 뒤
