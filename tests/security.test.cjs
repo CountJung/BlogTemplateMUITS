@@ -204,3 +204,34 @@ test('new upload ownership prevents other writers claiming files; inventory neve
   assert.equal(fs.readFileSync('data/uploads/orphan.txt', 'utf8'), 'orphan');
   assert.equal(fs.readFileSync('public/uploads/shared.txt', 'utf8'), 'shared');
 });
+
+test('inventory distinguishes dated names, legacy references and missing files without changing ownership', () => {
+  const { recordUpload, inspectAttachmentReferences } = load('lib/attachments.ts');
+  const current = '2026/10/23/report.txt';
+  const legacy = '2025/10/23/report.txt';
+  const missing = '2024/10/23/report.txt';
+  const orphan = '2023/10/23/report.txt';
+  const post = 'content/posts/2026/10/23/dated.md';
+  const index = 'data/upload-index.json';
+  for (const file of ['data/uploads/' + current, 'public/uploads/' + legacy, 'data/uploads/' + orphan, post]) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    if (file !== post) fs.writeFileSync(file, file);
+  }
+  for (const item of [current, missing, orphan]) recordUpload(item, 'writer@example.test');
+  const urls = ['/api/files/' + current, '/uploads/' + legacy, '/api/files/' + missing];
+  fs.writeFileSync(post, require('gray-matter').stringify('Synthetic', {
+    date: '2026-10-23', attachments: urls.map(url => ({ url })),
+  }));
+  const files = [post, index, 'data/uploads/' + current, 'public/uploads/' + legacy, 'data/uploads/' + orphan];
+  const snapshot = () => files.map(file => fs.readFileSync(file));
+  const before = snapshot();
+  const inventory = inspectAttachmentReferences().filter(item => [current, legacy, missing, orphan].includes(item.path));
+  assert.deepEqual(inventory, [
+    { path: orphan, exists: true, tracked: true, referencedBy: [], state: 'unreferenced' },
+    { path: missing, exists: false, tracked: true, referencedBy: ['dated'], state: 'referenced' },
+    { path: legacy, exists: true, tracked: false, referencedBy: ['dated'], state: 'untracked' },
+    { path: current, exists: true, tracked: true, referencedBy: ['dated'], state: 'referenced' },
+  ]);
+  assert.deepEqual(snapshot(), before);
+  assert.equal(fs.existsSync('data/uploads/' + missing), false);
+});
