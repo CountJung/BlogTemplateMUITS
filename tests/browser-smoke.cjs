@@ -18,6 +18,16 @@ module.exports = async function browserSmoke(origin, runtime, writer) {
       value: writer.slice(writer.indexOf('=') + 1) }]);
     const page = await context.newPage();
     page.setDefaultTimeout(12000);
+    const candidate = process.env.CSP_STRICT_REPORT_ONLY === '1';
+    const policies = new Set();
+    await page.exposeFunction('observePolicy', (mode, directive, source) => {
+      policies.add([mode, directive, source].join(':'));
+    });
+    await page.addInitScript(() => {
+      document.addEventListener('securitypolicyviolation', e => {
+        window.observePolicy(e.disposition, e.effectiveDirective, e.blockedURI === 'inline' ? 'inline' : 'other');
+      });
+    });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => {
@@ -28,11 +38,18 @@ module.exports = async function browserSmoke(origin, runtime, writer) {
 
     const url = origin + '/blog/synthetic-0';
     const title = 'Browser edited post';
-    const body = 'Browser Markdown roundtrip';
+    const caption = 'Browser Markdown roundtrip';
+    const body = '**' + caption + '**\n\n![Local fixture](/optimizer-fixture.png)';
     const name = 'browser-test.txt';
     const buffer = Buffer.from('Synthetic attachment for local verification.\n');
     const detail = await page.goto(url);
     assert.equal(detail.status(), 200);
+    assert.equal(detail.headers()['content-security-policy'], "base-uri 'self'; object-src 'none'; frame-ancestors 'none'");
+    const report = detail.headers()['content-security-policy-report-only'];
+    if (candidate) {
+      assert.match(report, /style-src 'self'/);
+      assert.doesNotMatch(report, /report-to|report-uri/);
+    } else assert.equal(report, undefined);
     await page.getByRole('link', { name: /^(수정|Edit)$/ }).press('Enter');
     const field = page.getByRole('textbox', { name: /^(제목|Title)/ });
     await page.waitForURL(origin + '/blog/edit/synthetic-0');
@@ -63,7 +80,11 @@ module.exports = async function browserSmoke(origin, runtime, writer) {
       await page.reload();
     }
     assert.ok(await heading.isVisible(), 'Edited detail did not refresh');
-    await page.getByText(body, { exact: true }).waitFor();
+    await page.getByText(caption, { exact: true }).waitFor();
+    const image = page.getByRole('img', { name: 'Local fixture' });
+    await image.waitFor();
+    await image.evaluate(node => node.decode());
+    assert.equal(await image.evaluate(node => node.naturalWidth), 1);
 
     const comment = 'Browser comment roundtrip';
     const input = page.getByPlaceholder(/^(댓글 작성|Write Comment)/);
@@ -89,6 +110,26 @@ module.exports = async function browserSmoke(origin, runtime, writer) {
     const chunks = [];
     for await (const chunk of await download.createReadStream()) chunks.push(chunk);
     assert.deepEqual(Buffer.concat(chunks), buffer);
+    const observed = [...policies].sort();
+    console.log('Observed CSP directives (before probe):', observed);
+    if (candidate) {
+      assert.ok(observed.every(value => value.startsWith('report:')), 'Unexpected enforced CSP violation');
+      // Distinguish a genuinely clean page from a browser ignoring the policy.
+      const evaluated = await page.evaluate(() => new Promise(resolve => {
+        const timer = setTimeout(() => resolve(false), 3000);
+        document.addEventListener('securitypolicyviolation', event => {
+          if (event.disposition === 'report' && event.blockedURI === 'inline' && event.effectiveDirective === 'style-src-elem') {
+            clearTimeout(timer);
+            resolve(true);
+          }
+        });
+        const probe = document.createElement('style');
+        probe.textContent = '.unused-csp-probe { color: inherit; }';
+        document.head.append(probe);
+        probe.remove();
+      }));
+      assert.ok(evaluated, 'No report-only event for inline style probe');
+    } else assert.deepEqual(observed, []);
     assert.deepEqual(errors, []);
     console.log('Browser smoke passed:', browser.version(), 'edit, upload, comment, download, no page or console errors');
   } finally {
