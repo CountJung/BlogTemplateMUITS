@@ -75,7 +75,7 @@ async function main() {
     const secret = 'synthetic-local-http-test-secret-with-no-real-account';
     const rateLimits = {
       RATE_LIMIT_VIEW_MAX: '4', RATE_LIMIT_UPLOAD_MAX: '4', RATE_LIMIT_POST_WRITE_MAX: '3',
-      RATE_LIMIT_COMMENT_WRITE_MAX: '1', RATE_LIMIT_COMMENT_READ_MAX: '1', RATE_LIMIT_FILE_MAX: '2',
+      RATE_LIMIT_COMMENT_WRITE_MAX: '1', RATE_LIMIT_COMMENT_READ_MAX: '4', RATE_LIMIT_FILE_MAX: '2',
     };
     const runtimeEnv = { ...process.env };
     for (const key of Object.keys(runtimeEnv)) {
@@ -154,19 +154,36 @@ async function main() {
     const limited = await request('/api/posts/missing/view', { method: 'POST', forwarded: '203.0.113.2' });
     check(limited.status, 429); check(Number(limited.headers.get('retry-after')) > 0, true);
     check(limited.headers.get('cache-control').includes('no-store'), true);
-    const detail = await request('/blog/synthetic-0'); check(detail.status, 200);
-    const detailHtml = await detail.text();
-    check(detailHtml.includes('unique_0_end'), true);
-    check(detailHtml.includes('authorEmail'), false);
-    const warmDetail = await request('/blog/synthetic-0');
-    check(warmDetail.status, 200);
-    check(warmDetail.headers.get('x-nextjs-cache'), 'HIT');
-    await warmDetail.text();
+    // Use a fresh post per first viewer and format, then cross-read both cached representations.
+    const buildId = fs.readFileSync(path.join(root, dist, 'BUILD_ID'), 'utf8').trim();
+    const viewers = [undefined, 'writer', 'other'];
+    let fixture = 0;
+    for (const firstViewer of viewers) {
+      for (const firstAsData of [false, true]) {
+        const index = fixture++;
+        const id = `synthetic-${index}`;
+        const readDetail = async (user, asData, expectedCache) => {
+          const url = asData ? `/_next/data/${buildId}/blog/${id}.json` : `/blog/${id}`;
+          const response = await request(url, { user });
+          check(response.status, 200);
+          check(response.headers.get('x-nextjs-cache'), expectedCache);
+          const body = await response.text();
+          check(/@example\.test|"(?:authorEmail|email|canManage|canRead|canDelete|canWrite|canComment|permissions|isAdmin|userRole|role)"\s*:/i.test(body), false);
+          const props = asData ? JSON.parse(body).pageProps
+            : JSON.parse(body.match(/<script id="__NEXT_DATA__" type="application\/json">(.*?)<\/script>/s)[1]).props.pageProps;
+          check(props.post.id, id);
+          check(props.post.content.includes(`unique_${index}_end`), true);
+        };
+        await readDetail(firstViewer, firstAsData, 'MISS');
+        for (const viewer of viewers) {
+          await readDetail(viewer, false, 'HIT');
+          await readDetail(viewer, true, 'HIT');
+        }
+      }
+    }
     check((await request('/blog/edit/synthetic-0')).status, 307);
     check((await request('/blog/edit/synthetic-0', { user: 'other' })).status, 404);
     check((await request('/blog/edit/synthetic-0', { user: 'writer' })).status, 200);
-    check((await request('/api/posts/synthetic-0', { user: 'writer' })).status, 200);
-    check((await (await request('/api/posts/synthetic-0', { user: 'writer' })).json()).canManage, true);
     const update = { title: 'Updated synthetic', content: 'Synthetic updated', tags: [], attachments: [] };
     check((await request('/api/posts/synthetic-0', { method: 'PUT', body: update, user: 'other' })).status, 403);
     check((await request('/api/posts/synthetic-0', { method: 'PUT', body: update, user: 'writer' })).status, 200);
@@ -193,11 +210,26 @@ async function main() {
     assert.match(legacy.headers.get('content-security-policy'), /sandbox/); checks++;
     check((await request('/api/files/missing.txt', { forwarded: '203.0.113.3' })).status, 429);
     check((await request('/api/upload', { user: 'writer', method: 'POST' })).status, 429);
-    check((await request('/api/comments/synthetic-0')).status, 200);
-    check((await request('/api/comments/synthetic-0')).status, 429);
     check((await request('/api/comments/synthetic-0', { method: 'POST', body: { content: 'Synthetic comment' }, user: 'writer' })).status, 201);
     check((await request('/api/comments/synthetic-0', { method: 'POST', body: { content: 'Repeated comment' }, user: 'writer' })).status, 429);
     check((await request('/api/comments/synthetic-0', { method: 'POST', body: { content: 'Separate account' }, user: 'reader' })).status, 201);
+    const privateJson = async (route, user) => {
+      const response = await request(route, { user });
+      check(response.status, 200);
+      check(response.headers.get('cache-control'), 'private, no-store');
+      const body = await response.text();
+      check(/@example\.test|"(?:authorEmail|email)"\s*:/i.test(body), false);
+      return JSON.parse(body);
+    };
+    for (const user of [...viewers, 'reader']) {
+      const post = await privateJson('/api/posts/synthetic-0', user);
+      check(post.canManage, user === 'writer');
+      const { comments } = await privateJson('/api/comments/synthetic-0', user);
+      check(comments.length, 2);
+      check(comments.find(c => c.content === 'Synthetic comment')?.canDelete, user === 'writer');
+      check(comments.find(c => c.content === 'Separate account')?.canDelete, user === 'writer' || user === 'reader');
+    }
+    check((await request('/api/comments/synthetic-0')).status, 429);
     const posted = { id: 'created-http', title: 'Synthetic created', content: 'Synthetic', date: '2026-10-23', tags: [], attachments: [] };
     check((await request('/api/posts', { method: 'POST', body: posted, user: 'writer' })).status, 201);
     check((await request('/api/posts', { method: 'POST', body: posted, user: 'other' })).status, 409);
