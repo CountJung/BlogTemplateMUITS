@@ -147,6 +147,20 @@ HTTP 회귀는 임시 루프백 포트를 사용해 검사 후 종료한다.
 npm 12가 차단한 esbuild 설치 스크립트는 별도 승인 없이 유지한다. Windows x64의 잠금 파일에 있는
 플랫폼 패키지로 이번 테스트를 실행했으며, 다른 OS·아키텍처 설치는 별도 확인 대상이다.
 
+### 합성 작성자 브라우저 회귀
+
+Chrome과 Playwright가 설치된 검증 환경에서 다음 중 해당 빌드를 실행한다. Playwright는 선택 검증
+전용이다. 별도 설치본은 해당 `node_modules`를 현재 셸의 `NODE_PATH`에 지정한다.
+일반 HTTP 회귀에는 브라우저가 필요하지 않다.
+
+- 일반: `npm run build` 후 `node tests/http-smoke.cjs --browser --production`
+- standalone: `npm run build:standalone` 후 `node tests/http-smoke.cjs --browser`
+
+이 모드는 일회성 루프백 서버와 새 브라우저 컨텍스트에서만 합성 작성자 세션을 사용한다.
+다른 출처 요청을 차단하며 실제 Google 로그인이 아니다. 글 수정·업로드, 상세 재검증, 댓글 저장·다시 읽기,
+다운로드 내용과 콘솔 오류를 확인한다. HTTP 회귀의 낮춘 요청 한도는 이 모드에 적용하지 않는다.
+`--preview`와 함께 사용할 수 없다.
+
 ## VS Code 포트 충돌
 
 `EADDRINUSE`는 이미 다른 프로세스가 해당 주소를 사용 중이라는 뜻이다.

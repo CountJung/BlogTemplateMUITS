@@ -31,6 +31,8 @@ async function selectPort(preview) {
 
 async function main() {
   const preview = process.argv.includes('--preview');
+  const browser = process.argv.includes('--browser');
+  assert.ok(!preview || !browser, 'Choose either --preview or --browser');
   const production = process.argv.includes('--production');
   assert.ok(fs.existsSync(path.join(root, production ? '.next/BUILD_ID' : '.next-standalone/standalone/server.js')), production ? 'Run npm run build first.' : 'Run npm run build:standalone first.');
   const dist = production ? '.next' : '.next-standalone';
@@ -85,7 +87,7 @@ async function main() {
     child = spawn(process.execPath, args, { cwd: runtime, env: { ...runtimeEnv,
       NODE_ENV: 'production', HOSTNAME: LOOPBACK, PORT: String(port), NEXTAUTH_URL: origin, NEXTAUTH_SECRET: secret,
       ADMIN_EMAILS: 'admin@example.test', GOOGLE_CLIENT_ID: 'synthetic', GOOGLE_CLIENT_SECRET: 'synthetic',
-      NEXT_TELEMETRY_DISABLED: '1', ...(!preview ? rateLimits : {}), TRUST_PROXY_HOPS: '0', __NEXT_SHOW_IGNORE_LISTED: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] });
+      NEXT_TELEMETRY_DISABLED: '1', ...(!preview && !browser ? rateLimits : {}), TRUST_PROXY_HOPS: '0', __NEXT_SHOW_IGNORE_LISTED: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', data => { output += data; }); child.stderr.on('data', data => { output += data; });
     let ready = false;
     for (let i = 0; i < 100; i++) {
@@ -106,6 +108,10 @@ async function main() {
     }
     const cookies = {};
     for (const name of ['admin', 'writer', 'reader', 'other', 'banned']) cookies[name] = `next-auth.session-token=${await encode({ secret, token: { email: `${name}@example.test`, name, sub: name } })}`;
+    if (browser) {
+      await require('./browser-smoke.cjs')(origin, runtime, cookies.writer);
+      return;
+    }
     const request = async (route, { user, method = 'GET', body, foreign = false, multipart, forwarded } = {}) => {
       try {
         return await fetch(origin + route, {
