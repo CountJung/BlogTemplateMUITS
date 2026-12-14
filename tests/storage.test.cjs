@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { fork } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
-require('tsx/cjs');
+require('./helpers/register-tsx.cjs');
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'blog-store-test-'));
 const cwd = process.cwd(); process.chdir(scratch);
 const users = require(path.join(root, 'lib/users.ts'));

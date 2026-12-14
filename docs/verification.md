@@ -449,7 +449,7 @@ Node.js 26.13.1/npm 12.2.3을 사용했다. 운영 데이터·NAS·실제 Google
 
 - Windows에서 `main`을 `ba7bc2e` → `713c217`로 fast-forward했다. 기존 로컬 `next-env.d.ts` 변경은 제외했다.
 - `npm audit --package-lock-only --omit=dev` 0건. 개발 의존성 포함 시 종료 코드 1,
-  cross-spawn 7.0.6(critical)·minimatch 11.0.9(low) 두 패키지에 경고가 있어 [DEP-003](TODO.md#dep-003)에 등록했다.
+  cross-spawn 7.0.6(critical)·minimatch 11.0.9(low) 두 패키지에 경고가 있어 [DEP-003](#dep-003)에 등록했다.
 - Next.js 16.4.6의 공지 대조는 [OPS-001](TODO.md#ops-001), 캐시 분리 추가 검증은 [OPS-002](TODO.md#ops-002),
   안정판 전환 검토는 [DEP-004](TODO.md#dep-004)에 구분했다. 의존성 변경·운영 접속·배포는 하지 않았다.
 - `713c217`의 격리 사본에서 Node.js 26.13.1/npm 12.2.3으로 `npm ci --ignore-scripts`와
@@ -480,3 +480,15 @@ Node.js 26.13.1/npm 12.2.3을 사용했다. 운영 데이터·NAS·실제 Google
   응답의 MIME 형식을 확인하고 다운로드한 파일의 SHA-256을 대조했다.
   별도 격리 사본의 `npm run build`와 `npm run test:production`도 통과했다(합성 글 23개·93개 검사).
   임시 사본은 제거했다. 백업으로 되돌리는 실습·실계정 로그인·운영 배포는 하지 않았다.
+
+## DEP-003
+
+- 2026-12-14 · `6dff563` 기준 Windows x64, Node.js 26.13.1/npm 12.2.3. 잠금 파일의 개발 전용
+  [cross-spawn](https://github.com/advisories/GHSA-w3gc-668g-rf8f) 7.0.6 → 7.1.2,
+  [minimatch](https://github.com/advisories/GHSA-3924-r96c-gp9w) 11.0.9 → 11.0.13만 갱신했다.
+  격리 `npm ci` 후 전체 감사 2 → 0건, `npm audit --omit=dev` 0건. esbuild 설치 스크립트의
+  기본 차단은 유지했다. `npm run lint`, `npm run type-check`, `npm test` 36/36, 일반 빌드 9/9 통과.
+- DEP-003-01: 갱신한 잠금 파일로 첫 실행 시 테스트 본문 36개는 통과했으나 임시 폴더 정리 3건이
+  `EBUSY`로 실패했다. Windows에서 임시 작업 폴더를 쓰는 세 테스트의 tsx 등록 전 esbuild 워커를 끈다.
+  `TSX_DISABLE_CACHE=1`로 인증 테스트의 정리 실패를 재현했고, 변경 후 같은 조건의
+  인증·권한·저장 테스트는 모두 통과했다. 정리 오류를 무시하거나 운영 동작을 변경하지 않았다.

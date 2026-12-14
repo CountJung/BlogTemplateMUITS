@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const Module = require('node:module');
 const { Writable } = require('node:stream');
-require('tsx/cjs');
+require('./helpers/register-tsx.cjs');
 
 const root = path.resolve(__dirname, '..');
 const originalCwd = process.cwd();

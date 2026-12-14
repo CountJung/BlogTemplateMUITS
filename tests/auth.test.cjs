@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const Module = require('node:module');
-require('tsx/cjs');
+require('./helpers/register-tsx.cjs');
 const root = path.resolve(__dirname, '..');
 const cwd = process.cwd();
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'blog-auth-regression-'));
