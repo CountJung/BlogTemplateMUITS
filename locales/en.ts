@@ -59,7 +59,7 @@ export const en: Translations = {
     deleteUser: 'Delete User',
     confirmDelete: 'Are you sure you want to delete?',
     confirmDeletePost: 'Are you sure you want to delete post "{title}"?',
-    blogTitle: 'Sunday Sermon Archive',
+    blogTitle: 'Blog and Resource Library',
     uploadFailed: 'File upload failed.',
     uploadError: 'An error occurred during file upload.',
     maxFilesExceeded: 'You can attach up to {max} files.',

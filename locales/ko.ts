@@ -59,7 +59,7 @@ export const ko: Translations = {
     deleteUser: '사용자 삭제',
     confirmDelete: '정말로 삭제하시겠습니까?',
     confirmDeletePost: '정말로 "{title}" 게시글을 삭제하시겠습니까?',
-    blogTitle: '주일설교 자료실',
+    blogTitle: '블로그 및 자료실',
     uploadFailed: '파일 업로드에 실패했습니다.',
     uploadError: '파일 업로드 중 오류가 발생했습니다.',
     maxFilesExceeded: '최대 {max}개의 파일만 첨부할 수 있습니다.',
