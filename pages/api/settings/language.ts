@@ -8,6 +8,7 @@ import fs from 'fs';
 import path from 'path';
 
 const ENV_PATH = path.join(process.cwd(), '.env');
+const LANGUAGE_PATH = path.join(process.cwd(), 'data', 'ui-language');
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method === 'POST') {
@@ -19,7 +20,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (req.method === 'GET') {
     try {
       let language = 'ko';
-      if (fs.existsSync(ENV_PATH)) {
+      if (fs.existsSync(LANGUAGE_PATH)) {
+        language = fs.readFileSync(LANGUAGE_PATH, 'utf8').trim() === 'en' ? 'en' : 'ko';
+      } else if (fs.existsSync(ENV_PATH)) {
         const envContent = fs.readFileSync(ENV_PATH, 'utf8');
         const match = envContent.match(/NEXT_PUBLIC_LANGUAGE=(ko|en)/);
         if (match) {
@@ -39,18 +42,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
 
       withStoreLock(() => {
-        let envContent = '';
-        if (fs.existsSync(ENV_PATH)) {
-          envContent = fs.readFileSync(ENV_PATH, 'utf8');
-        }
-
-        if (envContent.includes('NEXT_PUBLIC_LANGUAGE=')) {
-          envContent = envContent.replace(/NEXT_PUBLIC_LANGUAGE=(ko|en)/, `NEXT_PUBLIC_LANGUAGE=${language}`);
-        } else {
-          envContent += `\nNEXT_PUBLIC_LANGUAGE=${language}\n`;
-        }
-
-        atomicWriteText(ENV_PATH, envContent);
+        atomicWriteText(LANGUAGE_PATH, language + '\n');
       });
       res.status(200).json({ success: true, language });
     } catch (error) {

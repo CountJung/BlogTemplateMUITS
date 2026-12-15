@@ -233,15 +233,36 @@ MUI 컴포넌트와 반응형 동작은 실제 화면에서 확인하며
 
 ## NAS 컨테이너 준비
 
-- [프로젝트 기준](../README.md#시작하기)과 일치하는 Linux Node.js 이미지와 npm을 사용한다.
-  실제 컨테이너에서 `node -v`, `npm -v`, `uname -m`, `ldd --version`으로 버전·CPU·libc를 확인한다.
-  빌드와 실행의 CPU·libc를 맞춘다. [sharp 지원 조건](https://sharp.pixelplumbing.com/install/)도 대조한다.
-- Windows의 `node_modules`나 빌드 결과를 복사하지 않는다. Linux에서 잠금 파일로 `npm ci`를 실행하고
-  선택적 의존성을 제외하지 않는다. `npm ls next sharp`와 해당 아키텍처의 SWC·이미지 모듈을 확인한다.
-  일반·standalone 빌드 및 합성 HTTP 검사를 각각 실행한다. 실행 단계에도 필요한 정적 파일을 포함한다.
-- 앱의 작업 폴더를 기준으로 `content/posts`, `data`(업로드 포함), `logs`, 필요 시 기존 `public/uploads`를
-  별도 보존한다. ISR 캐시 쓰기·권한·백업·복구와 인증 환경변수·정상 HTTPS 호스트를 점검한다.
-  기존 운영 자료를 검증용으로 덮어쓰지 않는다. 실제 컨테이너 적용은 [운영 확인](PENDING.md#ops-002) 후 별도 진행한다.
+Synology DS218+의 새 검증 프로젝트는 `blog-dsm`을 사용한다. 기존 블로그 프로젝트,
+볼륨, 역방향 프록시와 운영 자격증명은 변경하지 않는다.
+
+1. 검증한 Git 커밋의 소스를 NAS의 새 폴더에 놓는다(예: `/volume1/docker/DockerMount/Blog-DSM`).
+   맥에서 `sh deploy/nas/package-dsm.sh HEAD "$HOME/blog-dsm-install.sh"`로
+   단일 설치 파일을 만들 수 있다. NAS 홈에 올린 뒤 `sudo sh "$HOME/blog-dsm-install.sh"`를 실행하면
+   소스 전개와 2단계 빌드를 함께 수행한다. 기존 대상 폴더에는 쓰지 않는다.
+   전체 프로젝트를 복사하지 말고 추적 소스만 보낸다. `node_modules`, 빌드 결과, 운영 데이터·비밀값은 보내지 않는다.
+2. 그 폴더에서 `sudo sh deploy/nas/prepare-dsm.sh`를 실행한다(Docker 권한이 있으면 sudo 생략).
+   루트 `docker-compose.yml`과 검증 모드의 `blog.runtime.env`를 최초 한 번 준비하고,
+   Compose 검증 및 잠금 버전 Linux 이미지 빌드를 수행한다. 기존 설정 파일을 덮어쓰지 않는다.
+3. DSM **Container Manager → 프로젝트 → 생성**에서 이름 `blog-dsm`, 방금 준비한 폴더,
+   **기존 docker-compose.yml 사용**을 선택한다. Web Station은 선택하지 않고 프로젝트를 시작한다.
+   이후 시작·중지·로그는 해당 프로젝트, 셸은 컨테이너 **터미널 → 생성 → /bin/sh**에서 확인한다.
+4. 컨테이너는 프로젝트 루트 `/app`에서 `npm start`로 자동 실행한다. 기본 앱 포트는 65002이고
+   호스트에는 포트를 게시하지 않는다. 컨테이너 터미널에서
+   `node -e "fetch('http://127.0.0.1:65002/').then(r=>console.log(r.status))"`로 개별 확인한다.
+   Healthy는 익명 홈 HTTP 응답을 확인하며 Google 로그인이나 실제 데이터 확인을 대신하지 않는다.
+
+Node/npm은 저장소 선언과 일치하고 Debian glibc의 동일 Linux 아키텍처로 빌드·실행한다.
+CSP 보고 전용 모드는 빌드 설정이므로 필요하면 별도 검증 후 이미지로 재빌드한다.
+`data`, `content/posts`, `logs`, 읽기 전용 `public/uploads`는 별도 프로젝트 볼륨이다.
+새 볼륨에는 기존 글·데이터가 없다. 언어 저장은 `data/ui-language`에 기록하고
+기존 설치는 최초 조회 시 이전 `.env` 언어값을 읽는다. 새 설정은 `.env`를 수정하지 않는다. 검증 모드의 서명 키는 실행마다 임시 생성하며 운영 자격증명은 받지 않는다.
+
+운영 전환은 [OPS-002](PENDING.md#ops-002)에서 관리한다. 원본 백업과 격리 복원 검증,
+새 저장소 UID 1000을 기준으로 한 읽기·쓰기 확인, HTTPS와 OAuth 확인 뒤 프록시를 별도로 전환한다.
+같은 운영 자료를 옛 앱과 새 앱에 동시에 쓰기 연결하지 않는다. NAS의 Docker 24에서는
+루프백 공개 포트도 같은 LAN에서 접근될 수 있으므로 기본 구성을 유지하고
+운영 프록시 경로를 별도로 검증한다. 운영 설정은 검증 모드를 끈 뒤 별도로 적용한다. 기존 프로젝트를 삭제하거나 볼륨을 제거하지 않는다.
 
 ## 운영 반영 경계
 

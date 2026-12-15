@@ -1,0 +1,37 @@
+services:
+  app:
+    image: blog-dsm:local
+    build:
+      context: .
+      dockerfile: deploy/nas/Dockerfile
+    init: true
+    tty: true
+    stdin_open: true
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    env_file:
+      - blog.runtime.env
+    volumes:
+      - blog_data:/app/data
+      - blog_posts:/app/content/posts
+      - blog_logs:/app/logs
+      - blog_legacy_uploads:/app/public/uploads:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:65002/',{signal:AbortSignal.timeout(4000)}).then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})"]
+      interval: 1m
+      timeout: 5s
+      retries: 3
+      start_period: 45s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  blog_data:
+  blog_posts:
+  blog_logs:
+  blog_legacy_uploads:

@@ -71,4 +71,5 @@ F5 전에 이 프로젝트의 `npm run dev`를 따로 실행하지 않는다.
 - [과거 자료 색인](docs/history/README.md): 초기 요구사항과 이전 보고서
 
 이 프로젝트는 [MIT 라이선스](LICENSE)를 사용한다. Docker 배포 설정은 저장소에 포함하지 않는다.
-[NAS 컨테이너 준비](docs/operations.md#nas-컨테이너-준비)와 실제 배포 환경의 [확인 조건](docs/PENDING.md)을 참고한다.
+Synology에서 `sudo sh deploy/nas/prepare-dsm.sh`로 빌드 후 DSM에서 기존 YAML을 선택해 `blog-dsm`을 등록한다.
+[NAS 컨테이너 절차](docs/operations.md#nas-컨테이너-준비)와 [운영 전환 조건](docs/PENDING.md#ops-002)을 참고한다.

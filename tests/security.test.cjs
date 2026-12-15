@@ -63,7 +63,12 @@ after(async () => {
 for (const endpoint of ['settings/system', 'settings/language']) {
   test(`${endpoint}: anonymous denied, reader/stale-admin denied, admin allowed, cross-origin denied`, async () => {
     const body = endpoint.endsWith('system') ? { logRetentionDays: 30, scheduler: { hour: 1, minute: 2, second: 0 } } : { language: 'en' };
-    const target = endpoint.endsWith('system') ? path.join(scratch, 'data/settings.json') : path.join(scratch, '.env');
+    const target = endpoint.endsWith('system') ? path.join(scratch, 'data/settings.json') : path.join(scratch, 'data/ui-language');
+    const legacy = 'NEXT_PUBLIC_LANGUAGE=ko\nUNRELATED=synthetic\n';
+    if (endpoint.endsWith('language')) {
+      fs.writeFileSync('.env', legacy);
+      assert.deepEqual((await call(endpoint, 'GET')).body, { language: 'ko' });
+    }
     const before = fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : null;
     asUser(null); assert.equal((await call(endpoint, 'POST', body)).statusCode, 401);
     asUser('reader', true); assert.equal((await call(endpoint, 'POST', body)).statusCode, 403);
@@ -72,7 +77,11 @@ for (const endpoint of ['settings/system', 'settings/language']) {
     assert.equal(fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : null, before);
     assert.equal((await call(endpoint, 'POST', body)).statusCode, 200);
     assert.ok(fs.existsSync(target));
-    if (endpoint.endsWith('language')) assert.match(fs.readFileSync(target, 'utf8'), /NEXT_PUBLIC_LANGUAGE=en/);
+    if (endpoint.endsWith('language')) {
+      assert.equal(fs.readFileSync(target, 'utf8'), 'en\n');
+      assert.equal(fs.readFileSync('.env', 'utf8'), legacy);
+      assert.deepEqual((await call(endpoint, 'GET')).body, { language: 'en' });
+    }
     else { assert.equal(JSON.parse(fs.readFileSync(target)).logRetentionDays, 30); assert.equal(schedulerCalls, 1); }
   });
 }

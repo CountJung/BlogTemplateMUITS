@@ -138,7 +138,8 @@ async function main() {
       check((await request(route, { method: 'POST', body, user: 'admin' })).status, 200);
     }
     check(JSON.parse(fs.readFileSync(path.join(runtime, 'data/settings.json'))).logRetentionDays, 30);
-    check(fs.readFileSync(path.join(runtime, '.env'), 'utf8').includes('NEXT_PUBLIC_LANGUAGE=en'), true);
+    check(fs.readFileSync(path.join(runtime, 'data/ui-language'), 'utf8'), 'en\n');
+    check((await (await request('/api/settings/language')).json()).language, 'en');
     const home = await request('/'); const html = await home.text();
     assert.equal(home.status, 200, output.slice(0, 4000)); checks++; check(home.headers.get('x-frame-options'), 'DENY'); check(home.headers.get('x-content-type-options'), 'nosniff');
     assert.match(home.headers.get('content-security-policy'), /frame-ancestors 'none'/); checks++;
