@@ -31,7 +31,8 @@ async function selectPort(preview) {
 
 async function main() {
   const preview = process.argv.includes('--preview');
-  const browser = process.argv.includes('--browser');
+  const reviewBrowser = process.argv.includes('--translation-browser');
+  const browser = reviewBrowser || process.argv.includes('--browser');
   assert.ok(!preview || !browser, 'Choose either --preview or --browser');
   const production = process.argv.includes('--production');
   assert.ok(fs.existsSync(path.join(root, production ? '.next/BUILD_ID' : '.next-standalone/standalone/server.js')), production ? 'Run npm run build first.' : 'Run npm run build:standalone first.');
@@ -87,7 +88,7 @@ async function main() {
     child = spawn(process.execPath, args, { cwd: runtime, env: { ...runtimeEnv,
       NODE_ENV: 'production', HOSTNAME: LOOPBACK, PORT: String(port), NEXTAUTH_URL: origin, NEXTAUTH_SECRET: secret,
       ADMIN_EMAILS: 'admin@example.test', GOOGLE_CLIENT_ID: 'synthetic', GOOGLE_CLIENT_SECRET: 'synthetic',
-      NEXT_TELEMETRY_DISABLED: '1', ...(!preview && !browser ? rateLimits : {}), TRUST_PROXY_HOPS: '0', __NEXT_SHOW_IGNORE_LISTED: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] });
+      NEXT_TELEMETRY_DISABLED: '1', BLOG_LOCAL_TRANSLATION: reviewBrowser ? '1' : '0', ...(!preview && !browser ? rateLimits : {}), TRUST_PROXY_HOPS: '0', __NEXT_SHOW_IGNORE_LISTED: 'true' }, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout.on('data', data => { output += data; }); child.stderr.on('data', data => { output += data; });
     let ready = false;
     for (let i = 0; i < 100; i++) {
@@ -108,6 +109,10 @@ async function main() {
     }
     const cookies = {};
     for (const name of ['admin', 'writer', 'reader', 'other', 'banned']) cookies[name] = `next-auth.session-token=${await encode({ secret, token: { email: `${name}@example.test`, name, sub: name } })}`;
+    if (reviewBrowser) {
+      await require('./translation-browser.cjs')(origin, runtime, cookies.admin);
+      return;
+    }
     if (browser) {
       await require('./browser-smoke.cjs')(origin, runtime, cookies.writer);
       return;
@@ -163,6 +168,24 @@ async function main() {
     check(limited.headers.get('cache-control').includes('no-store'), true);
     // Use a fresh post per first viewer and format, then cross-read both cached representations.
     const buildId = fs.readFileSync(path.join(root, dist, 'BUILD_ID'), 'utf8').trim();
+    const translationEndpoint = '/api/admin/translations';
+    check((await request(translationEndpoint)).status, 401);
+    for (const user of ['writer', 'reader', 'banned']) {
+      check((await request(translationEndpoint + '?id=synthetic-0', { user })).status, 403);
+      check((await request(translationEndpoint, { method: 'POST', user, body: { action: 'publish' } })).status, 403);
+    }
+    const reviews = await request(translationEndpoint, { user: 'admin' });
+    check(reviews.status, 200);
+    check(reviews.headers.get('cache-control'), 'private, no-store');
+    const reviewData = await reviews.json();
+    check(reviewData.enabled, false);
+    check(reviewData.rows.length, 23);
+    check(reviewData.rows.every(row => row.status === 'missing' && !('content' in row) && !('authorEmail' in row)), true);
+    check((await request(translationEndpoint, { method: 'POST', user: 'admin', foreign: true, body: { action: 'queue' } })).status, 403);
+    check((await request(translationEndpoint, { method: 'POST', user: 'admin', body: { action: 'queue' } })).status, 503);
+    check((await request('/admin/translations')).status, 307);
+    check((await request('/admin/translations', { user: 'writer' })).status, 404);
+    check((await request('/admin/translations', { user: 'admin' })).status, 200);
     const viewers = [undefined, 'writer', 'other'];
     let fixture = 0;
     for (const firstViewer of viewers) {

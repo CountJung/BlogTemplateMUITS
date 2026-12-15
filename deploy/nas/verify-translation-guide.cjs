@@ -73,8 +73,14 @@ async function main() {
     }, 420);
     const original = stored(guideId);
     const tr = await expect(guideId, 'en');
-    assert.deepEqual(codeBlocks(tr.content), codeBlocks(original.content));
-    assert.equal(codeBlocks(tr.content).filter(x => x.startsWith('```mermaid')).length, 3);
+    const isMermaid = x => x.startsWith('```mermaid');
+    assert.deepEqual(codeBlocks(tr.content).filter(x => !isMermaid(x)), codeBlocks(original.content).filter(x => !isMermaid(x)));
+    const sourceCharts = codeBlocks(original.content).filter(isMermaid);
+    const translatedCharts = codeBlocks(tr.content).filter(isMermaid);
+    const shape = block => block.replace(/\[[^\]]+\]/g, '[label]');
+    assert.equal(translatedCharts.length, 3);
+    assert.deepEqual(translatedCharts.map(shape), sourceCharts.map(shape));
+    assert.ok(translatedCharts.some((chart, index) => chart !== sourceCharts[index]), 'Expected localized Mermaid labels');
     assert.equal(tr.content.includes('/api/files/'), original.content.includes('/api/files/'));
     console.log('GUIDE_SOURCE_CHARS=' + original.content.trim().length + ' GUIDE_CODE_BLOCKS=' + codeBlocks(tr.content).length);
     console.log('GUIDE_SECONDS_INCLUDING_QUEUE_AND_ISR=' + ((Date.now() - start) / 1000).toFixed(1));

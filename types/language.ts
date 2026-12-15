@@ -2,6 +2,44 @@ export type Language = 'ko' | 'en';
 
 export interface Translations {
   common: {
+    translationAdmin: {
+      discard: string;
+      confirmDiscard: string;
+      discardNotice: string;
+      discardWarning: string;
+      editorNote: string;
+      title: string;
+      intro: string;
+      status: string;
+      active: string;
+      all: string;
+      missing: string;
+      pending: string;
+      ready: string;
+      failed: string;
+      stale: string;
+      published: string;
+      limit: string;
+      queue: string;
+      retry: string;
+      review: string;
+      queueSelected: string;
+      togglePage: string;
+      clear: string;
+      select: string;
+      queued: string;
+      publishedNotice: string;
+      showOriginal: string;
+      hideOriginal: string;
+      showPreview: string;
+      hidePreview: string;
+      publish: string;
+      reviewNote: string;
+      loadError: string;
+      actionError: string;
+      conflict: string;
+      empty: string;
+    };
     originalLanguage: string;
     automaticLanguage: string;
     editTranslation: string;

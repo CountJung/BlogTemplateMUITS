@@ -1,4 +1,6 @@
 import { isValidElement, type ComponentPropsWithoutRef, type ReactNode, useEffect, useId, useState } from 'react';
+import { Box, Table, TableCell, TableContainer, TableHead, TableBody, TableRow } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import ReactMarkdown, { type ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
@@ -64,7 +66,23 @@ function MarkdownPre({ children, node, ...props }: ComponentPropsWithoutRef<'pre
   return <pre {...props}>{children}</pre>;
 }
 
-const components = { pre: MarkdownPre };
+const components = {
+  pre: MarkdownPre,
+  table: ({ children }: ComponentPropsWithoutRef<'table'> & ExtraProps) => (
+    <TableContainer component={Box} sx={{ my: 2, maxWidth: '100%' }}>
+      <Table size="small" sx={theme => ({ width: 'auto', minWidth: { xs: '100%', sm: 0 }, '& .MuiTableCell-root': {
+        border: 1, borderColor: alpha(theme.palette.text.primary, 0.28), verticalAlign: 'top', overflowWrap: 'anywhere',
+      }, '& .MuiTableCell-head': { bgcolor: 'action.hover', fontWeight: 700 } })}>
+        {children}
+      </Table>
+    </TableContainer>
+  ),
+  thead: ({ children }: ComponentPropsWithoutRef<'thead'>) => <TableHead>{children}</TableHead>,
+  tbody: ({ children }: ComponentPropsWithoutRef<'tbody'>) => <TableBody>{children}</TableBody>,
+  tr: ({ children }: ComponentPropsWithoutRef<'tr'>) => <TableRow>{children}</TableRow>,
+  th: ({ children, style }: ComponentPropsWithoutRef<'th'>) => <TableCell scope="col" style={style}>{children}</TableCell>,
+  td: ({ children, style }: ComponentPropsWithoutRef<'td'>) => <TableCell style={style}>{children}</TableCell>,
+};
 export default function BlogMarkdown({ children }: { children: string }) {
   return <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[[rehypeHighlight, { plainText: ['mermaid'] }]]} components={components}>
     {children}

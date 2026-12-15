@@ -8,7 +8,7 @@ require('./helpers/register-tsx.cjs');
 const original = process.cwd();
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'blog-translation-'));
 process.chdir(scratch);
-const { getPostById, savePost, updatePost, deletePost, getPendingPostTranslation, finishPostTranslation, incrementViews } = require('../lib/posts.ts');
+const { getPostById, savePost, updatePost, deletePost, getPendingPostTranslation, finishPostTranslation, incrementViews, getTranslationReviews, getTranslationDraft, queueTranslationDraft, publishTranslationDraft, discardTranslationDraft } = require('../lib/posts.ts');
 const { getPublicPostPage, toPublicPost } = require('../lib/public-posts.ts');
 const { processPendingTranslation, translatePostText, TranslationUnavailable } = require('../lib/translation-worker.ts');
 const { suggestPostLanguage } = require('../lib/translation-state.ts');
@@ -47,16 +47,16 @@ test('both source languages queue once; no legacy backfill; search projects Engl
   assert.equal(await processPendingTranslation(() => assert.fail('already translated')), 'idle');
 });
 
-test('literal Markdown and Mermaid are preserved, while text and table labels translate', async () => {
+test('links, code and table syntax are preserved, while prose and recognized Mermaid labels translate', async () => {
   const cmd = '\x60docker compose up -d\x60';
-  const mermaid = '\x60\x60\x60mermaid\nflowchart LR\nA[배포] --> B[확인]\n\x60\x60\x60';
+  const mermaid = '\x60\x60\x60mermaid\nflowchart LR\nA[배포] -->|승인| B[확인]\n\x60\x60\x60';
   const content = '## 설정\n\n명령: ' + cmd + '\n\n[링크](https://example.test/a?q=b)\n\n| 이름 | 값 |\n|---|---|\n| 주소 | 그대로 |\n\n'+mermaid;
   const p = await translatePostText('ko', { title: '제목', excerpt: '요약', content }, async fields => {
     for (const f of fields) assert.doesNotMatch(f, /docker|flowchart|example\.test/);
-    return fields.map(() => 'English [safe]');
+    return fields.map(f => f === '배포' ? 'Deploy' : f === '확인' ? 'Verify' : f === '승인' ? 'Approve' : 'English [safe]');
   });
   assert.ok(p.content.includes(cmd));
-  assert.ok(p.content.includes(mermaid));
+  assert.ok(p.content.includes(mermaid.replace('배포', '"Deploy"').replace('확인', '"Verify"').replace('승인', 'Approve')));
   assert.ok(p.content.includes('(https://example.test/a?q=b)'));
   assert.match(p.content, /^## English/);
   assert.ok(p.content.includes('English \\[safe\\]'));
@@ -117,4 +117,86 @@ test('translator startup failures leave the exact revision queued until service 
   } finally {
     deletePost(id);
   }
+});
+
+test('admin draft stays private until an explicit publish and preserves the original and manual copy', async () => {
+  const id = 'admin-review-6';
+  const post = make(id);
+  assert.ok(savePost(post).success);
+  assert.ok(updatePost(id, { ...post, sourceLanguage: 'ko' }).success);
+  assert.equal(getPendingPostTranslation(), null, 'editing a legacy post does not queue a public translation');
+  assert.equal(getTranslationReviews().find(p => p.id === id).status, 'missing');
+  assert.ok(queueTranslationDraft(id, 'ko'));
+  const job = getPendingPostTranslation();
+  assert.equal(job.id, id);
+  assert.equal(queueTranslationDraft(id, 'en'), false, 'duplicate click cannot change the queued job');
+  assert.ok(finishPostTranslation(id, job.key, { title: 'Private draft', excerpt: 'Draft', content: 'Private body' }));
+  assert.equal(getTranslationReviews().find(p => p.id === id).status, 'ready');
+  const draft = getTranslationDraft(id);
+  assert.equal(draft.original.content.trim(), post.content);
+  assert.equal(draft.text.title, 'Private draft');
+  assert.equal(toPublicPost(getPostById(id)).translation, undefined);
+  assert.equal(JSON.stringify(toPublicPost(getPostById(id))).includes('Private draft'), false);
+  assert.equal(getPublicPostPage({ q: 'Private draft' }).posts.length, 0);
+  const reviewed = { title: 'Reviewed title', excerpt: 'Reviewed summary', content: 'Reviewed body' };
+  assert.equal(publishTranslationDraft(id, 'wrong-revision', reviewed), false);
+  assert.ok(publishTranslationDraft(id, draft.token, reviewed));
+  assert.equal(getPostById(id).content, draft.original.content);
+  assert.equal(getPostById(id).authorEmail, post.authorEmail);
+  assert.deepEqual(toPublicPost(getPostById(id)).translation, { ...reviewed, language: 'en', manual: true });
+  assert.equal(getTranslationDraft(id), null);
+  assert.equal(queueTranslationDraft(id, 'ko'), false);
+});
+
+test('stale private result is never published, and failed jobs can be requeued', () => {
+  const id = 'admin-stale-7';
+  const post = make(id);
+  assert.ok(savePost(post).success);
+  assert.ok(queueTranslationDraft(id, 'ko'));
+  const old = getPendingPostTranslation();
+  const text = { title: 'Old', excerpt: '', content: 'Old content' };
+  assert.ok(finishPostTranslation(id, old.key, text));
+  assert.ok(updatePost(id, { ...post, content: '다른 본문' }).success);
+  assert.equal(getTranslationReviews().find(p => p.id === id).status, 'stale');
+  assert.equal(getTranslationDraft(id), null);
+  assert.equal(publishTranslationDraft(id, old.key, text), false);
+  assert.ok(queueTranslationDraft(id, 'ko'));
+  assert.equal(finishPostTranslation(id, old.key, text), false);
+  let now = Date.now();
+  for (const backoff of [60_000, 120_000, 240_000]) {
+    const job = getPendingPostTranslation(now);
+    assert.ok(finishPostTranslation(id, job.key, null, now));
+    now += backoff + 1;
+  }
+  assert.equal(getTranslationReviews().find(p => p.id === id).status, 'failed');
+  assert.ok(queueTranslationDraft(id, 'ko'));
+  assert.equal(getPendingPostTranslation().id, id);
+  assert.ok(deletePost(id).success);
+});
+
+test('simple sequence text translates, syntax-like model output and unsupported diagrams stay intact', async () => {
+  const fence = String.fromCharCode(96).repeat(3);
+  const diagram = [fence + 'mermaid', 'sequenceDiagram', '  participant A as 관리자', '  Note over A,B: 협업', '  A->>B: 요청 전달', '  B-->>A: 결과 확인', fence].join('\n');
+  const other = [fence + 'mermaid', 'classDiagram', '  class A[운영]', fence].join('\n');
+  const res = await translatePostText('ko', { title: '제목', excerpt: '', content: diagram + '\n\n' + other },
+    async fields => fields.map(f => f === '요청 전달' ? 'Send request' : f === '결과 확인' ? 'x; destroy A' : f === '관리자' ? 'Administrator' : f === '협업' ? 'Collaboration' : f));
+  assert.ok(res.content.includes('A->>B: Send request'));
+  assert.ok(res.content.includes('participant A as Administrator'));
+  assert.ok(res.content.includes('Note over A,B: Collaboration'));
+  assert.ok(res.content.includes('B-->>A: 결과 확인'));
+  assert.ok(res.content.includes(other));
+});
+
+test('discard permits a new language without the old draft escaping the review gate', () => {
+  const id = 'admin-discard-8';
+  assert.ok(savePost(make(id, 'ko')).success);
+  assert.ok(queueTranslationDraft(id, 'ko'));
+  const first = getPendingPostTranslation();
+  assert.equal(discardTranslationDraft(id, 'not-this-draft'), false);
+  assert.ok(discardTranslationDraft(id, first.key));
+  assert.equal(getPendingPostTranslation(), null);
+  assert.ok(queueTranslationDraft(id, 'en'));
+  assert.equal(getPendingPostTranslation().locale, 'en');
+  assert.notEqual(getPendingPostTranslation().key, first.key);
+  deletePost(id);
 });

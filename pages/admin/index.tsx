@@ -225,7 +225,10 @@ const AdminPage: NextPage = () => {
         <Typography variant="h4" component="h1">
           {t('userManagement')}
         </Typography>
-        <Box sx={{ display: 'flex', gap: 1 }}>
+        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+          <Button variant="outlined" onClick={() => router.push('/admin/translations')}>
+            {t('translationAdmin.title')}
+          </Button>
           <Button
             variant="outlined"
             startIcon={<LogIcon />}

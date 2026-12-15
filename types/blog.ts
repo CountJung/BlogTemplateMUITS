@@ -2,6 +2,15 @@ export type PostLanguage = 'ko' | 'en';
 export interface PostTranslationText { title: string; excerpt: string; content: string }
 export interface PostTranslation extends PostTranslationText { language: PostLanguage; manual: boolean }
 
+export type ReviewStatus = 'missing' | 'pending' | 'ready' | 'failed' | 'stale' | 'published' | 'limit';
+export interface TranslationReviewRow {
+  id: string;
+  title: string;
+  date: string;
+  source: PostLanguage;
+  status: ReviewStatus;
+}
+
 export interface FileAttachment {
   filename: string;
   originalName: string;

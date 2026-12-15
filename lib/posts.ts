@@ -1,11 +1,11 @@
 import fs from 'fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'path';
 import matter from 'gray-matter';
 import { atomicWriteText, withStoreLock } from './storage';
 import { isValidPostId, validatePostInput } from './validation';
-import { BlogPost, PostFormData, PostSaveResult, PostTranslationText } from '../types/blog';
-import { isPostLanguage, oppositeLanguage, publishedTranslation, validTranslationText } from './translation-state';
+import { BlogPost, PostFormData, PostSaveResult, PostLanguage, PostTranslationText, ReviewStatus, TranslationReviewRow } from '../types/blog';
+import { isPostLanguage, oppositeLanguage, publishedTranslation, suggestPostLanguage, validTranslationText } from './translation-state';
 
 const postsDirectory = path.join(process.cwd(), 'content', 'posts');
 
@@ -16,22 +16,45 @@ function getDateBasedPath(date: string): string {
 }
 
 type PostFile = { fullPath: string; signature: string };
-type TranslationFields = { translationKey?: string; translationFailure?: { key: string; attempts: number; retryAt: number } };
+type Draft = { token: string; key: string; source: PostLanguage; text?: PostTranslationText };
+type TranslationFields = { translationReviewOnly?: true; translationDraft?: Draft; translationKey?: string; translationFailure?: { key: string; attempts: number; retryAt: number } };
 type StoredPost = BlogPost & TranslationFields;
 type PostMeta = Omit<BlogPost, 'content' | 'attachments' | 'translation'>;
 type SearchEntry = PostMeta & {
   terms: string[];
   localized?: { title: string; excerpt: string; language: 'en' | 'ko' };
   translateAfter?: number;
+  review: TranslationReviewRow;
 };
 function revision(post: Pick<BlogPost, 'sourceLanguage' | 'title' | 'excerpt' | 'content'>): string {
   return createHash('sha256').update(JSON.stringify([post.sourceLanguage, post.title, post.excerpt, post.content.trim()])).digest('hex');
 }
+const maxMachineLength = 40_000;
+
+function reviewStatus(post: StoredPost): ReviewStatus {
+  if (publishedTranslation(post)) return 'published';
+  if (post.content.length > maxMachineLength) return 'limit';
+  const draft = post.translationDraft;
+  if (!draft) return 'missing';
+  if (draft.key !== revision(post)) return 'stale';
+  if (validTranslationText(draft.text)) return 'ready';
+  if (post.translationFailure?.key === draft.token && post.translationFailure.attempts >= 3) return 'failed';
+  return 'pending';
+}
+
 function nextTranslation(post: StoredPost): number | undefined {
-  if (!isPostLanguage(post.sourceLanguage) || post.content.length > 40000) return;
-  const key = revision(post);
+  if (post.content.length > maxMachineLength) return;
   const tr = publishedTranslation(post);
-  if (tr && (tr.manual || post.translationKey === key)) return;
+  const draft = post.translationDraft;
+  let key: string;
+  if (draft) {
+    if (tr || reviewStatus(post) !== 'pending') return;
+    key = draft.token;
+  } else {
+    if (post.translationReviewOnly || !isPostLanguage(post.sourceLanguage)) return;
+    key = revision(post);
+    if (tr && (tr.manual || post.translationKey === key)) return;
+  }
   if (post.translationFailure?.key === key) {
     if (post.translationFailure.attempts >= 3) return;
     return post.translationFailure.retryAt;
@@ -133,7 +156,8 @@ export function getPostSearchEntries(): SearchEntry[] {
       const tr = publishedTranslation(post);
       const terms = [title, author, content, tr?.title, tr?.content].filter(Boolean).map(value => String(value).toLocaleLowerCase());
       const localized = tr && { title: tr.title, excerpt: tr.excerpt, language: tr.language };
-      item = { signature, entry: { id, title, author, authorEmail, date, tags, views, excerpt, sourceLanguage, localized, terms, translateAfter: nextTranslation(post) } };
+      item = { signature, entry: { id, title, author, authorEmail, date, tags, views, excerpt, sourceLanguage, localized, terms, translateAfter: nextTranslation(post),
+        review: { id, title, date, source: post.translationDraft?.source ?? sourceLanguage ?? suggestPostLanguage(title, content, 'ko'), status: reviewStatus(post) } } };
     }
     next.set(fullPath, item);
     const { entry } = item;
@@ -292,6 +316,8 @@ export function updatePost(id: string, postData: PostFormData): PostSaveResult {
         ...(sourceLanguage ? { sourceLanguage } : {}),
         ...(manualTranslation && sourceLanguage ? { translation: { ...manualTranslation, language: oppositeLanguage(sourceLanguage), manual: true } } :
           sameLanguage && tr && (tr.manual || sameRevision) ? { translation: tr, ...(current.translationKey ? { translationKey: current.translationKey } : {}) } : {}),
+        ...((current.translationReviewOnly || !current.sourceLanguage) && !manualTranslation ? { translationReviewOnly: true } : {}),
+        ...(current.translationDraft && !manualTranslation ? { translationDraft: current.translationDraft } : {}),
         ...(sameRevision && current.translationFailure && !manualTranslation ? { translationFailure: current.translationFailure } : {}),
       }, {});
 
@@ -312,15 +338,17 @@ export function getPendingPostTranslation(now = Date.now()) {
   if (!fullPath) return null;
   const post = readPost(fullPath);
   const next = nextTranslation(post);
-  if (!isPostLanguage(post.sourceLanguage) || next === undefined || next > now) return null;
-  return { id: candidate.id, key: revision(post), locale: post.sourceLanguage, title: post.title, excerpt: post.excerpt, content: post.content };
+  const locale = post.translationDraft?.source ?? post.sourceLanguage;
+  if (!isPostLanguage(locale) || next === undefined || next > now) return null;
+  return { id: candidate.id, key: post.translationDraft?.token ?? revision(post), locale, title: post.title, excerpt: post.excerpt, content: post.content };
 }
 
-export function postTranslationStatus(id: string): 'pending' | 'failed' | 'disabled' | 'limit' | null {
+export function postTranslationStatus(id: string): 'review' | 'pending' | 'failed' | 'disabled' | 'limit' | null {
   const fullPath = findPostPath(id);
   if (!fullPath) return null;
   const post = readPost(fullPath);
-  if (!isPostLanguage(post.sourceLanguage) || publishedTranslation(post)) return null;
+  if (publishedTranslation(post)) return null;
+  if (post.translationDraft || post.translationReviewOnly || !isPostLanguage(post.sourceLanguage)) return 'review';
   if (process.env.BLOG_LOCAL_TRANSLATION !== '1') return 'disabled';
   if (post.content.length > 40000) return 'limit';
   return nextTranslation(post) === undefined ? 'failed' : 'pending';
@@ -332,16 +360,86 @@ export function finishPostTranslation(id: string, key: string, result: PostTrans
     const fullPath = findPostPath(id);
     if (!fullPath) return false;
     const post = readPost(fullPath);
-    if (!isPostLanguage(post.sourceLanguage) || revision(post) !== key || nextTranslation(post) === undefined) return false;
+    const draft = post.translationDraft;
+    const locale = draft?.source ?? post.sourceLanguage;
+    if (!isPostLanguage(locale) || (draft?.token ?? revision(post)) !== key || nextTranslation(post) === undefined) return false;
     const { data, content } = matter(fs.readFileSync(/* turbopackIgnore: true */ fullPath, 'utf8'), {});
     if (result && validTranslationText(result)) {
-      data.translation = { ...result, language: oppositeLanguage(post.sourceLanguage), manual: false };
-      data.translationKey = key;
+      if (draft) data.translationDraft = { ...draft, text: result };
+      else {
+        data.translation = { ...result, language: oppositeLanguage(locale), manual: false };
+        data.translationKey = key;
+      }
       delete data.translationFailure;
     } else {
       const attempts = (post.translationFailure?.key === key ? post.translationFailure.attempts : 0) + 1;
       data.translationFailure = { key, attempts, retryAt: now + 60_000 * 2 ** (attempts - 1) };
     }
+    writePost(fullPath, matter.stringify(content, data, {}));
+    return true;
+  });
+}
+
+export function getTranslationReviews() {
+  return getPostSearchEntries().map(({ review, date }) => ({ ...review, date }));
+}
+
+export function getTranslationDraft(id: string) {
+  const fullPath = findPostPath(id);
+  if (!fullPath) return null;
+  const post = readPost(fullPath);
+  const draft = post.translationDraft;
+  if (reviewStatus(post) !== 'ready' || !draft?.text) return null;
+  return { token: draft.token, source: draft.source, text: draft.text,
+    original: { title: post.title, excerpt: post.excerpt, content: post.content } };
+}
+
+export function queueTranslationDraft(id: string, source: PostLanguage): boolean {
+  if (!isPostLanguage(source)) return false;
+  return withStoreLock(() => {
+    const fullPath = findPostPath(id);
+    if (!fullPath) return false;
+    const post = readPost(fullPath);
+    if (!['missing', 'failed', 'stale'].includes(reviewStatus(post))) return false;
+    const { data, content } = matter(fs.readFileSync(/* turbopackIgnore: true */ fullPath, 'utf8'), {});
+    data.translationDraft = { token: randomUUID(), key: revision(post), source };
+    delete data.translationFailure;
+    writePost(fullPath, matter.stringify(content, data, {}));
+    return true;
+  });
+}
+
+export function discardTranslationDraft(id: string, token: string): boolean {
+  return withStoreLock(() => {
+    const fullPath = findPostPath(id);
+    if (!fullPath) return false;
+    const post = readPost(fullPath);
+    if (post.translationDraft?.token !== token || publishedTranslation(post)) return false;
+    const { data, content } = matter(fs.readFileSync(/* turbopackIgnore: true */ fullPath, 'utf8'), {});
+    delete data.translationDraft;
+    delete data.translationFailure;
+    data.translationReviewOnly = true;
+    writePost(fullPath, matter.stringify(content, data, {}));
+    return true;
+  });
+}
+
+export function publishTranslationDraft(id: string, token: string, text: PostTranslationText): boolean {
+  if (!validTranslationText(text)) return false;
+  return withStoreLock(() => {
+    const fullPath = findPostPath(id);
+    if (!fullPath) return false;
+    const post = readPost(fullPath);
+    const draft = post.translationDraft;
+    if (!draft || draft.token !== token || reviewStatus(post) !== 'ready') return false;
+    const { data, content } = matter(fs.readFileSync(/* turbopackIgnore: true */ fullPath, 'utf8'), {});
+    data.sourceLanguage = draft.source;
+    data.translation = { title: text.title, excerpt: text.excerpt, content: text.content,
+      language: oppositeLanguage(draft.source), manual: true };
+    delete data.translationDraft;
+    delete data.translationReviewOnly;
+    delete data.translationKey;
+    delete data.translationFailure;
     writePost(fullPath, matter.stringify(content, data, {}));
     return true;
   });

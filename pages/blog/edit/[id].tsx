@@ -254,8 +254,8 @@ const EditPostPage: NextPage<EditPostPageProps> = ({ post, translationStatus }) 
                 <AccordionDetails>
                   <Stack spacing={2}>
                     {translationStatus && <Typography variant="body2" color="text.secondary">{t({
-                      pending: 'translationPending', failed: 'translationFailed', disabled: 'translationDisabled', limit: 'translationLimit',
-                    }[translationStatus] as 'translationPending' | 'translationFailed' | 'translationDisabled' | 'translationLimit')}</Typography>}
+                      review: 'translationAdmin.editorNote', pending: 'translationPending', failed: 'translationFailed', disabled: 'translationDisabled', limit: 'translationLimit',
+                    }[translationStatus])}</Typography>}
                     {(['title', 'excerpt', 'content'] as const).map((key) => {
                       const original = source === post.sourceLanguage ? post.translation : undefined;
                       const value = manual?.[key] ?? original?.[key] ?? '';
