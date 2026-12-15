@@ -8,7 +8,7 @@ require('./helpers/register-tsx.cjs');
 const original = process.cwd();
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'blog-translation-'));
 process.chdir(scratch);
-const { getPostById, savePost, updatePost, deletePost, getPendingPostTranslation, finishPostTranslation, incrementViews, getTranslationReviews, getTranslationDraft, queueTranslationDraft, publishTranslationDraft, discardTranslationDraft } = require('../lib/posts.ts');
+const { getPostById, savePost, updatePost, deletePost, getPendingPostTranslation, finishPostTranslation, incrementViews, getTranslationReviews, getTranslationDraft, queueTranslationDraft, publishTranslationDraft, discardTranslationDraft, postEditRevision, updatePostTranslation } = require('../lib/posts.ts');
 const { getPublicPostPage, toPublicPost } = require('../lib/public-posts.ts');
 const { processPendingTranslation, translatePostText, TranslationUnavailable } = require('../lib/translation-worker.ts');
 const { suggestPostLanguage } = require('../lib/translation-state.ts');
@@ -199,4 +199,55 @@ test('discard permits a new language without the old draft escaping the review g
   assert.equal(getPendingPostTranslation().locale, 'en');
   assert.notEqual(getPendingPostTranslation().key, first.key);
   deletePost(id);
+});
+
+test('bilingual initial publish skips the worker; translation-only edit preserves original and metadata', () => {
+  const id = 'bilingual-initial-9';
+  const post = { ...make(id, 'en'), title: 'Original English', excerpt: 'English note', content: 'English body' };
+  const manual = { title: '한글 제목', excerpt: '요약', content: '한글 본문' };
+  assert.ok(savePost({ ...post, manualTranslation: manual }).success);
+  const before = getPostById(id);
+  assert.equal(before.translation.language, 'ko');
+  assert.equal(before.translation.manual, true);
+  assert.equal(getPendingPostTranslation(), null);
+  const token = postEditRevision(before);
+  assert.ok(incrementViews(id).success);
+  const saved = updatePostTranslation(id, post.authorEmail, token, 'en', { ...manual, title: '새 한국어 제목' });
+  assert.ok(saved.success);
+  assert.equal(saved.revision, postEditRevision(getPostById(id)));
+  assert.equal(updatePostTranslation(id, post.authorEmail, token, 'en', manual).error, 'POST_CHANGED');
+  const after = getPostById(id);
+  for (const field of ['title', 'excerpt', 'content', 'date', 'tags', 'authorEmail']) assert.deepEqual(after[field], before[field]);
+  assert.equal(after.views, 1);
+  assert.equal(after.translation.title, '새 한국어 제목');
+});
+
+test('original-only editing keeps an existing machine version; stale writes cannot overwrite either side', () => {
+  const id = 'bilingual-machine-10';
+  const original = make(id, 'ko');
+  assert.ok(savePost(original).success);
+  const queued = getPendingPostTranslation();
+  const translated = { title: 'Machine copy', excerpt: 'note', content: 'content' };
+  assert.ok(finishPostTranslation(id, queued.key, translated));
+  const current = getPostById(id);
+  const token = postEditRevision(current);
+  const edited = updatePost(id, { ...original, content: '한국어 원문 수정' }, { expected: token, preserveTranslation: true });
+  assert.ok(edited.success);
+  assert.deepEqual(getPostById(id).translation, current.translation);
+  assert.equal(getPendingPostTranslation(), null, 'editing Korean must not retranslate English silently');
+  assert.equal(updatePost(id, original, { expected: token, preserveTranslation: true }).error, 'POST_CHANGED');
+  assert.equal(updatePostTranslation(id, original.authorEmail, edited.revision, 'en', translated).error, 'POST_CHANGED');
+});
+
+
+test('editor revision detects Markdown indentation changes without treating view increments as edits', () => {
+  const id = 'indentation-revision-11';
+  const original = { ...make(id, 'en'), content: 'example' };
+  assert.ok(savePost(original).success);
+  const prev = postEditRevision(getPostById(id));
+  assert.ok(incrementViews(id).success);
+  assert.equal(postEditRevision(getPostById(id)), prev);
+  assert.ok(updatePost(id, { ...original, content: '    example' }, { expected: prev }).success);
+  assert.equal(updatePost(id, { ...original, title: 'Stale title' }, { expected: prev }).error, 'POST_CHANGED');
+  assert.match(getPostById(id).content, /^ {4}example/m);
 });

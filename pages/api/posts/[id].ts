@@ -7,8 +7,11 @@ import { isAllowedMutation } from '../../../lib/request-security';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '../auth/[...nextauth]';
-import { getPostById, updatePost } from '../../../lib/posts';
+import { getPostById, updatePost, updatePostTranslation } from '../../../lib/posts';
+import { isPostLanguage, validTranslationText } from '../../../lib/translation-state';
 import { getClientIp, logAction } from '../../../lib/logger';
+
+export const config = { api: { bodyParser: { sizeLimit: '2mb' } } };
 
 export default async function handler(
   req: NextApiRequest,
@@ -55,6 +58,7 @@ export default async function handler(
   }
 
   switch (req.method) {
+    case 'PATCH':
     case 'PUT': {
       // 게시글 수정 권한 확인
       const permissions = getUserPermissions(session.user.email);
@@ -77,6 +81,23 @@ export default async function handler(
       if (!allowRequest(req, res, 'POST_WRITE', session.user.email)) return;
 
       try {
+        const expected = req.body?.revision;
+        if (expected !== undefined && (typeof expected !== 'string' || !/^[a-f0-9]{64}$/.test(expected))) {
+          return res.status(400).json({ message: 'Invalid revision' });
+        }
+        if (req.method === 'PATCH') {
+          const { sourceLanguage, manualTranslation } = req.body || {};
+          if (!expected || !isPostLanguage(sourceLanguage) || !validTranslationText(manualTranslation)) {
+            return res.status(400).json({ message: 'Invalid translation' });
+          }
+          const result = updatePostTranslation(id, post.authorEmail, expected, sourceLanguage, manualTranslation);
+          if (!result.success) return res.status(409).json({ message: result.error });
+          try { await res.revalidate(`/blog/${encodeURIComponent(id)}`); }
+          catch { console.warn('[blog-posts] Detail refresh deferred.'); }
+          logAction({ action: 'post.update', outcome: 'success', actor: { email: session.user.email },
+            ip, userAgent, target: { type: 'post', id }, meta: { translationOnly: true } });
+          return res.status(200).json({ id, revision: result.revision });
+        }
         const invalid = validatePostInput({ ...req.body, id });
         if (invalid) return res.status(400).json({ message: invalid });
         const { title, content, tags, excerpt, attachments, sourceLanguage, manualTranslation } = req.body;
@@ -102,7 +123,8 @@ export default async function handler(
         };
 
         if (!canAttachFiles(postData.attachments, session.user.email, post.attachments)) return res.status(403).json({ message: '첨부파일을 사용할 권한이 없습니다.' });
-        const result = updatePost(id, postData);
+        const result = updatePost(id, postData, { expected, preserveTranslation: req.body?.preserveTranslation === true });
+        if (result.error === 'POST_CHANGED') return res.status(409).json({ message: result.error });
 
         if (result.success) {
           // An editor expects the original or manually corrected translation after saving.
@@ -126,7 +148,7 @@ export default async function handler(
           });
           return res.status(200).json({ 
             message: '게시글이 수정되었습니다.',
-            id: result.id 
+            id: result.id, revision: result.revision
           });
         } else {
           logAction({
@@ -160,7 +182,7 @@ export default async function handler(
 
     }
     default:
-      res.setHeader('Allow', ['GET', 'PUT']);
+      res.setHeader('Allow', ['GET', 'PUT', 'PATCH']);
       return res.status(405).json({ message: `Method ${req.method} Not Allowed` });
   }
 }

@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import {
   Box,
   Paper,
@@ -27,6 +27,8 @@ import { useLanguage } from '../contexts/LanguageContext';
 interface FileUploaderProps {
   attachments: FileAttachment[];
   onAttachmentsChange: (attachments: FileAttachment[]) => void;
+  onUploadBusy?: (busy: boolean) => void;
+  disabled?: boolean;
   maxFiles?: number;
   postDate?: string; // YYYY-MM-DD (포스트 날짜 기반 업로드 폴더 분리)
 }
@@ -34,12 +36,15 @@ interface FileUploaderProps {
 const FileUploader: React.FC<FileUploaderProps> = ({
   attachments,
   onAttachmentsChange,
+  onUploadBusy,
+  disabled = false,
   maxFiles = 30,
   postDate,
 }) => {
   const { t, language } = useLanguage();
   const [isDragging, setIsDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const activeUpload = useRef(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [error, setError] = useState('');
 
@@ -89,7 +94,7 @@ const FileUploader: React.FC<FileUploaderProps> = ({
 
   // 파일 선택/드롭 처리
   const handleFiles = useCallback(async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
+    if (disabled || activeUpload.current || !files || files.length === 0) return;
 
     setError('');
 
@@ -99,30 +104,25 @@ const FileUploader: React.FC<FileUploaderProps> = ({
       return;
     }
 
+    activeUpload.current = true;
     setUploading(true);
+    onUploadBusy?.(true);
     setUploadProgress(0);
-
-    const newAttachments: FileAttachment[] = [];
-    const totalFiles = files.length;
-
-    for (let i = 0; i < totalFiles; i++) {
-      const file = files[i];
-      const uploaded = await uploadFile(file);
-      
-      if (uploaded) {
-        newAttachments.push(uploaded);
+    try {
+      const newAttachments: FileAttachment[] = [];
+      for (let i = 0; i < files.length; i++) {
+        const uploaded = await uploadFile(files[i]);
+        if (uploaded) newAttachments.push(uploaded);
+        setUploadProgress(((i + 1) / files.length) * 100);
       }
-      
-      setUploadProgress(((i + 1) / totalFiles) * 100);
+      if (newAttachments.length > 0) onAttachmentsChange([...attachments, ...newAttachments]);
+    } finally {
+      activeUpload.current = false;
+      setUploading(false);
+      setUploadProgress(0);
+      onUploadBusy?.(false);
     }
-
-    if (newAttachments.length > 0) {
-      onAttachmentsChange([...attachments, ...newAttachments]);
-    }
-
-    setUploading(false);
-    setUploadProgress(0);
-  }, [attachments, maxFiles, onAttachmentsChange, t, uploadFile]);
+  }, [attachments, disabled, maxFiles, onAttachmentsChange, onUploadBusy, t, uploadFile]);
 
   // 드래그 이벤트 핸들러
   const handleDragEnter = useCallback((e: React.DragEvent) => {
@@ -194,7 +194,7 @@ const FileUploader: React.FC<FileUploaderProps> = ({
           onChange={handleFileSelect}
           style={{ display: 'none' }}
           id="file-upload-input"
-          disabled={uploading || attachments.length >= maxFiles}
+          disabled={disabled || uploading || attachments.length >= maxFiles}
         />
         <label htmlFor="file-upload-input" style={{ cursor: 'pointer', width: '100%' }}>
           <UploadIcon sx={{ fontSize: 48, color: 'primary.main', mb: 1 }} />
@@ -255,7 +255,7 @@ const FileUploader: React.FC<FileUploaderProps> = ({
                 <IconButton
                   edge="end"
                   onClick={() => handleRemoveFile(index)}
-                  disabled={uploading}
+                  disabled={disabled || uploading}
                 >
                   <DeleteIcon />
                 </IconButton>

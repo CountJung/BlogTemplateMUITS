@@ -56,6 +56,7 @@ export interface PostFormData {
 export interface PostSaveResult {
   success: boolean;
   id?: string;
+  revision?: string;
   error?: string;
 }
 

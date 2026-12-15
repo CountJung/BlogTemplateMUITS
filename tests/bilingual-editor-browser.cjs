@@ -1,0 +1,141 @@
+// Exercises actual signed author sessions, never production accounts or posts.
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {chromium}=require('playwright');
+const title='한국어 테스트 원문';
+const english='English sample';
+const koBody='한국어 본문\n\n| 항목 | 설명 |\n|---|---|\n| 예시 | 정상 |';
+const enBody='English body';
+const originalId='synthetic-0';
+const snap=async(page,proof,name)=>{if(proof)await page.screenshot({animations:'disabled',path:path.join(proof,name+'.png')});};
+
+module.exports=async function verifyEditor(origin,runtime,writer,other){
+  const browser=await chromium.launch({channel:'chrome',headless:true});
+  const proof=process.env.BLOG_QA_SCREENSHOTS;
+  try{
+    const ctx=await browser.newContext({viewport:{width:1440,height:900},serviceWorkers:'block'});
+    await ctx.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+    await ctx.addCookies([{url:origin,name:'next-auth.session-token',httpOnly:true,value:writer.split('=')[1]}]);
+    const page=await ctx.newPage();
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    await page.goto(origin+'/blog/create');
+    const tab=(value)=>page.getByRole('tab',{name:value,exact:true});
+    const panel=()=>page.getByRole('tabpanel');
+    const inputTitle=()=>panel().getByRole('textbox',{name:/^(제목|Title)/});
+    const inputContent=()=>panel().getByRole('textbox',{name:/^(내용|Content)/});
+    await tab('한국어').press('Enter');
+    await inputTitle().fill(title);
+    await inputContent().fill(koBody);
+    await tab('English').click();
+    await inputTitle().fill(english);
+    await tab('한국어').click();
+    assert.equal(await inputTitle().inputValue(),title);
+    const publish=page.getByRole('button',{name:'한국어 게시',exact:true});
+    assert.equal(await publish.isEnabled(),false,'do not publish over incomplete alternate language');
+    await tab('English').click();
+    await inputContent().fill(enBody);
+    await tab('한국어').click();
+    await snap(page,proof,'create-both-ko-desktop');
+    const created=page.waitForResponse(r=>r.url()===origin+'/api/posts'&&r.request().method()==='POST');
+    await page.getByRole('button',{name:'한국어·영문 함께 게시',exact:true}).click();
+    const creation=await created;
+    assert.equal(creation.status(),201);
+    const {id}=await creation.json();
+    await page.waitForURL(origin+'/blog/'+encodeURIComponent(id));
+    const contents=async()=>{ await page.reload(); return JSON.parse(await page.locator('#__NEXT_DATA__').textContent()).props.pageProps.post; };
+    let saved=await contents();
+    assert.equal(saved.title,title);
+    assert.equal(saved.content.trim(),koBody);
+    assert.equal(saved.translation.title,english);
+    assert.equal(saved.translation.language,'en');
+
+    const editUrl=origin+'/blog/edit/'+encodeURIComponent(id);
+    await page.goto(editUrl+'?lang=en');
+    await inputTitle().waitFor();
+    assert.equal(await tab('English').getAttribute('aria-selected'),'true');
+    assert.equal(await inputTitle().inputValue(),english);
+    await tab('한국어').click();
+    await inputTitle().fill('한국어 원문 수정');
+    await tab('English').click();
+    await inputTitle().fill('Edited English');
+    const patches=page.waitForResponse(r=>r.url()===origin+'/api/posts/'+encodeURIComponent(id)&&r.request().method()==='PATCH');
+    await page.getByRole('button',{name:'영문만 저장',exact:true}).click();
+    const patchRes=await patches;
+    assert.equal(patchRes.status(),200);
+    await page.getByText('영문 내용을 반영했어요.').waitFor();
+    assert.equal(page.url(),editUrl+'?lang=en','do not close editor while other tab has unsaved work');
+    const visitor=await browser.newContext({serviceWorkers:'block'});
+    const publicView=await visitor.newPage();
+    await publicView.goto(origin+'/blog/'+encodeURIComponent(id));
+    let dto=JSON.parse(await publicView.locator('#__NEXT_DATA__').textContent()).props.pageProps.post;
+    assert.equal(dto.title,title,'PATCH cannot alter original');
+    assert.equal(dto.translation.title,'Edited English');
+    const patchBody={revision:(await patchRes.json()).revision,sourceLanguage:'ko',manualTranslation:{title:'No',content:'No',excerpt:''}};
+    const unauth=await visitor.request.patch(origin+'/api/posts/'+encodeURIComponent(id),{headers:{Origin:origin},data:patchBody});
+    assert.equal(unauth.status(),401);
+    const forbidden=await visitor.request.patch(origin+'/api/posts/'+encodeURIComponent(id),{headers:{Origin:origin,Cookie:other},data:patchBody});
+    assert.equal(forbidden.status(),403);
+    await tab('한국어').click();
+    assert.equal(await inputTitle().inputValue(),'한국어 원문 수정');
+    const puts=page.waitForResponse(r=>r.url()===origin+'/api/posts/'+encodeURIComponent(id)&&r.request().method()==='PUT');
+    await page.getByRole('button',{name:'한국어만 저장',exact:true}).click();
+    assert.equal((await puts).status(),200);
+    await page.waitForURL(origin+'/blog/'+encodeURIComponent(id));
+    dto=await contents();
+    assert.equal(dto.title,'한국어 원문 수정');
+    assert.equal(dto.translation.title,'Edited English','PUT cannot overwrite published English');
+
+    await page.goto(editUrl+'?lang=ko');
+    const pendingUpload = page.waitForRequest(r => r.url() === origin + '/api/upload');
+    let releaseUpload;
+    const uploadGate = new Promise(resolve => { releaseUpload = resolve; });
+    await page.route('**/api/upload', async route => { await uploadGate; await route.continue(); });
+    await page.locator('input[type=file]').setInputFiles({ name:'bilingual-editor.txt', mimeType:'text/plain', buffer:Buffer.from('Temporary test') });
+    await pendingUpload;
+    assert.equal(await tab('English').isEnabled(),false,'language tab cannot unmount a running upload');
+    assert.equal(await page.getByRole('button',{name:'한국어만 저장',exact:true}).isEnabled(),false);
+    releaseUpload();
+    await page.getByText('bilingual-editor.txt',{exact:true}).waitFor();
+    assert.ok(await tab('English').isEnabled());
+
+    let legacyDone=false;
+    for(const uiLanguage of ['ko','en']){
+      await page.evaluate(value=>localStorage.setItem('language',value),uiLanguage);
+      for(const width of [1440,390])for(const scheme of ['light','dark']){
+        await page.setViewportSize({width,height:900});await page.emulateMedia({colorScheme:scheme});
+        await page.goto(editUrl+'?lang=en');
+        await inputTitle().waitFor();
+        assert.equal(await inputTitle().inputValue(),'Edited English');
+        assert.equal(await tab('English').getAttribute('aria-selected'),'true');
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+        await snap(page,proof,uiLanguage+'-'+width+'-'+scheme+'-edit-en');
+        await tab('한국어').press('Enter');
+        assert.equal(await inputTitle().inputValue(),'한국어 원문 수정');
+        await snap(page,proof,uiLanguage+'-'+width+'-'+scheme+'-edit-ko');
+        await page.goto(origin+'/blog/create');
+        await tab('한국어').click();
+        await inputTitle().fill(title);
+        await snap(page,proof,uiLanguage+'-'+width+'-'+scheme+'-create');
+      }
+    }
+    await page.evaluate(()=>localStorage.setItem('language','ko'));
+    // Legacy English post: open Korean tab, publish translation without overwriting the pre-existing source.
+    await page.goto(origin+'/blog/edit/'+originalId+'?lang=ko');
+    await inputTitle().fill('기존 글 한국어 번역');
+    await inputContent().fill(koBody);
+    const legacy=page.waitForResponse(r=>r.url()===origin+'/api/posts/'+originalId&&r.request().method()==='PATCH');
+    await page.getByRole('button',{name:'한국어 게시',exact:true}).click();
+    assert.equal((await legacy).status(),200);
+    await page.waitForURL(origin+'/blog/'+originalId);
+    saved=await contents();
+    legacyDone=saved.sourceLanguage==='en'&&saved.title==='Synthetic 0'&&saved.translation.title==='기존 글 한국어 번역';
+    assert.equal(legacyDone,true);
+    assert.deepEqual(errors,[]);
+    assert.ok(fs.readdirSync(path.join(runtime,'content/posts')).length);
+    await visitor.close();
+    await ctx.close();
+    console.log('Bilingual editor: both published on create, tab persistence, language-scoped save, anonymous/nonauthor deny, legacy original intact, KO/EN x 1440/390 x light/dark verified.');
+  }finally{await browser.close();}
+};

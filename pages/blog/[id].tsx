@@ -186,7 +186,7 @@ const BlogPostPage: NextPage<BlogDetailPageProps> = ({ post }) => {
           {canEdit && (
             <Button
               component={Link}
-              href={`/blog/edit/${post.id}`}
+              href={`/blog/edit/${encodeURIComponent(post.id)}?lang=${language}`}
               variant="outlined"
               startIcon={<EditIcon />}
             >

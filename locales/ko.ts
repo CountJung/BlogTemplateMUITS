@@ -2,6 +2,20 @@ import { Translations } from '../types/language';
 
 export const ko: Translations = {
   common: {
+    postLanguages: {
+      tooLarge: '입력한 글이 너무 커서 저장하지 못했어요. 본문을 줄이거나 큰 자료는 파일로 첨부해 주세요.',
+      label: "편집할 게시글 언어",
+      createNote: "{language} 내용을 작성 중입니다. 두 언어를 모두 입력하면 한 글로 함께 게시돼요.",
+      incomplete: "{language} 제목과 본문을 마저 입력하거나 해당 탭의 입력을 비워 주세요.",
+      publishOne: "{language} 게시",
+      publishBoth: "한국어·영문 함께 게시",
+      originalNote: "{language} 원문을 수정 중입니다. 다른 언어의 게시글은 바뀌지 않아요.",
+      translationNote: "{language}판을 수정 중입니다. 이 탭에서 저장해도 원문은 그대로예요.",
+      shared: "공통 정보 · 태그 및 첨부파일",
+      saveOne: "{language}만 저장",
+      saved: "{language} 내용을 반영했어요.",
+      conflict: "다른 곳에서 글이 바뀌었어요. 입력한 내용을 복사한 뒤 다시 열어 주세요.",
+    },
     translationAdmin: {
       discard: "초안 폐기",
       confirmDiscard: "초안 폐기 확인",

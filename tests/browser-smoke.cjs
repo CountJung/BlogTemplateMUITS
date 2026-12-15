@@ -67,7 +67,8 @@ module.exports = async function browserSmoke(origin, runtime, writer) {
     } else assert.equal(report, undefined);
     await page.getByRole('link', { name: /^(수정|Edit)$/ }).press('Enter');
     const field = page.getByRole('textbox', { name: /^(제목|Title)/ });
-    await page.waitForURL(origin + '/blog/edit/synthetic-0');
+    await page.waitForURL(origin + '/blog/edit/synthetic-0?lang=ko');
+    await page.getByRole('tab', { name: 'English', exact: true }).click();
     await field.fill(title);
     await page.getByRole('textbox', { name: /^(내용|Content)/ }).fill(body);
     await page.getByRole('button', { name: /^(미리보기|Preview)$/ }).click();
@@ -80,7 +81,7 @@ module.exports = async function browserSmoke(origin, runtime, writer) {
     await page.getByText(name, { exact: true }).waitFor();
     const [edit] = await Promise.all([
       response('/api/posts/synthetic-0', 'PUT'),
-      page.getByRole('button', { name: /^(게시글 수정|Edit Post)$/ }).press('Enter'),
+      page.getByRole('button', { name: /^(영문만 저장|Save English only)$/ }).press('Enter'),
     ]);
     assert.equal(edit.status(), 200);
     const post = matter(fs.readFileSync(path.join(runtime, 'content/posts/2026/10/23/synthetic-0.md'), 'utf8'));
@@ -169,10 +170,9 @@ module.exports = async function browserSmoke(origin, runtime, writer) {
     } else assert.deepEqual(observed, []);
     await page.evaluate(() => { localStorage.setItem('language', 'ko'); localStorage.setItem('theme-mode', 'light'); });
     await page.goto(origin + '/blog/create');
-    const localeSelector = page.getByRole('combobox', { name: /^(원문 언어|Original language)$/ });
+    const localeSelector = page.getByRole('tab', { name: '한국어', exact: true });
     await localeSelector.waitFor();
     await localeSelector.press('Enter');
-    await page.getByRole('option', { name: '한국어', exact: true }).press('Enter');
     const makeTranslation = async (source, title, text, targetTitle, targetBody) => {
       const id = 'browser-translation-' + source;
       const saved = await page.request.post(origin + '/api/posts', {
@@ -222,19 +222,20 @@ module.exports = async function browserSmoke(origin, runtime, writer) {
       await setLang('ko');
       if (source === 'ko') {
         await page.getByRole('link', { name: '수정', exact: true }).click();
-        await page.getByRole('button', { name: /번역판 직접 편집/ }).click();
-        await page.getByRole('textbox', { name: /번역 제목/ }).fill('Human corrected title');
+        await page.getByRole('tab', { name: 'English', exact: true }).click();
+        await page.getByRole('tabpanel').getByRole('textbox', { name: /^(제목|Title)/ }).fill('Human corrected title');
         if (proof) {
           await page.setViewportSize({ width: 390, height: 900 });
-          await page.getByRole('textbox', { name: /번역 제목/ }).scrollIntoViewIfNeeded();
+          await page.getByRole('tabpanel').getByRole('textbox', { name: /^(제목|Title)/ }).scrollIntoViewIfNeeded();
           await page.screenshot({ path: path.join(proof, 'manual-editor-390.png') });
           await page.setViewportSize({ width: 1280, height: 900 });
         }
         const [edited] = await Promise.all([
-          response('/api/posts/' + id, 'PUT'),
-          page.getByRole('button', { name: '게시글 수정', exact: true }).click(),
+          response('/api/posts/' + id, 'PATCH'),
+          page.getByRole('button', { name: '영문만 저장', exact: true }).click(),
         ]);
         assert.equal(edited.status(), 200);
+        await page.waitForURL(postUrl, { waitUntil: 'load' });
         const record = matter(fs.readFileSync(path.join(runtime, 'content/posts/2026/12/15/' + id + '.md'), 'utf8'));
         assert.equal(record.data.translation.title, 'Human corrected title');
         assert.equal(record.data.translation.manual, true);

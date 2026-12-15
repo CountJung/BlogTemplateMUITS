@@ -32,7 +32,8 @@ async function selectPort(preview) {
 async function main() {
   const preview = process.argv.includes('--preview');
   const reviewBrowser = process.argv.includes('--translation-browser');
-  const browser = reviewBrowser || process.argv.includes('--browser');
+  const editorBrowser = process.argv.includes('--editor-browser');
+  const browser = editorBrowser || reviewBrowser || process.argv.includes('--browser');
   assert.ok(!preview || !browser, 'Choose either --preview or --browser');
   const production = process.argv.includes('--production');
   assert.ok(fs.existsSync(path.join(root, production ? '.next/BUILD_ID' : '.next-standalone/standalone/server.js')), production ? 'Run npm run build first.' : 'Run npm run build:standalone first.');
@@ -109,6 +110,10 @@ async function main() {
     }
     const cookies = {};
     for (const name of ['admin', 'writer', 'reader', 'other', 'banned']) cookies[name] = `next-auth.session-token=${await encode({ secret, token: { email: `${name}@example.test`, name, sub: name } })}`;
+    if (editorBrowser) {
+      await require('./bilingual-editor-browser.cjs')(origin, runtime, cookies.writer, cookies.other);
+      return;
+    }
     if (reviewBrowser) {
       await require('./translation-browser.cjs')(origin, runtime, cookies.admin);
       return;

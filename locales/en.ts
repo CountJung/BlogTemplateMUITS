@@ -2,6 +2,20 @@ import { Translations } from '../types/language';
 
 export const en: Translations = {
   common: {
+    postLanguages: {
+      tooLarge: 'This post is too large to save. Shorten the text or attach large material as a file.',
+      label: "Post language to edit",
+      createNote: "Writing in {language}. Fill in both tabs to publish both languages as one post.",
+      incomplete: "Complete the {language} title and body, or clear that tab.",
+      publishOne: "Publish {language}",
+      publishBoth: "Publish both languages",
+      originalNote: "Editing the {language} original. The other published language will not change.",
+      translationNote: "Editing the {language} version. Saving this tab leaves the original intact.",
+      shared: "Shared information · tags and files",
+      saveOne: "Save {language} only",
+      saved: "Changes to {language} are published.",
+      conflict: "The post changed elsewhere. Copy your edits, then reopen the editor.",
+    },
     translationAdmin: {
       discard: "Discard draft",
       confirmDiscard: "Confirm discard",

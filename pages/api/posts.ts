@@ -10,6 +10,8 @@ import { savePost } from '../../lib/posts';
 import { PostsApiResponse, PostFormData } from '../../types/blog';
 import { getClientIp, logAction } from '../../lib/logger';
 
+export const config = { api: { bodyParser: { sizeLimit: '2mb' } } };
+
 export default async function handler(req: NextApiRequest, res: NextApiResponse<PostsApiResponse>) {
   if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method || '') && !isAllowedMutation(req)) {
     return res.status(403).json({ message: 'Forbidden origin' });
@@ -63,6 +65,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse<
         id: body.id, title: body.title, content: body.content,
         date: body.date, tags: body.tags || [],
         ...(body.sourceLanguage ? { sourceLanguage: body.sourceLanguage } : {}),
+        ...(body.manualTranslation ? { manualTranslation: body.manualTranslation } : {}),
         excerpt: body.excerpt || body.content.substring(0, 200) + '...',
         attachments: body.attachments || [], views: 0,
         author: session.user.name || '익명', authorEmail: session.user.email,

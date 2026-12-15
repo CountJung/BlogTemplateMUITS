@@ -1,3 +1,5 @@
+import { isPostLanguage, oppositeLanguage, suggestPostLanguage, validTranslationText } from '../../../lib/translation-state';
+import PostLanguageTabs, { editorTabId, editorPanelId, postLanguageLabel } from '../../../components/PostLanguageTabs';
 import BlogMarkdown from '../../../components/BlogMarkdown';
 import { canManagePost, toPublicPost } from '../../../lib/public-posts';
 import { getServerSession } from 'next-auth';
@@ -10,10 +12,6 @@ import {
   Typography,
   TextField,
   MenuItem,
-  Accordion,
-  AccordionSummary,
-  AccordionDetails,
-  Stack,
   Button,
   Chip,
   Alert,
@@ -24,12 +22,11 @@ import {
   Preview as PreviewIcon,
   Add as AddIcon,
   ArrowBack as BackIcon,
-  ExpandMore as ExpandMoreIcon,
 } from '@mui/icons-material';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
-import { getPostById, postTranslationStatus } from '../../../lib/posts';
+import { getPostById, postEditRevision, postTranslationStatus } from '../../../lib/posts';
 import { BlogPost, FileAttachment, PostLanguage, PostTranslationText } from '../../../types/blog';
 import FileUploader from '../../../components/FileUploader';
 import { useLanguage } from '../../../contexts/LanguageContext';
@@ -39,43 +36,40 @@ import 'highlight.js/styles/github-dark.css';
 interface EditPostPageProps {
   post: BlogPost | null;
   translationStatus: ReturnType<typeof postTranslationStatus>;
+  initialRevision: string;
+  initialLanguage: PostLanguage | null;
 }
 
-const EditPostPage: NextPage<EditPostPageProps> = ({ post, translationStatus }) => {
-  const { t } = useLanguage();
+const emptyText = { title: '', excerpt: '', content: '' };
+const editorForm = (post: BlogPost | null) => ({
+  title: post?.title ?? '', content: post?.content ?? '', excerpt: post?.excerpt ?? '',
+  tags: post?.tags ?? [], attachments: post?.attachments ?? [],
+});
+
+const EditPostPage: NextPage<EditPostPageProps> = ({ post, translationStatus, initialRevision, initialLanguage }) => {
+  const { t, language } = useLanguage();
   const { data: session, status } = useSession();
   const router = useRouter();
-  
-  const [formData, setFormData] = useState({
-    title: '',
-    content: '',
-    excerpt: '',
-    tags: [] as string[],
-    attachments: [] as FileAttachment[],
-  });
-  
-  const [source, setSource] = useState<PostLanguage | ''>(post?.sourceLanguage ?? '');
+  const sourceSuggestion = post?.sourceLanguage ?? suggestPostLanguage(post?.title ?? '', post?.content ?? '', 'ko');
+  const [formData, setFormData] = useState(() => editorForm(post));
+  const [savedForm, setSavedForm] = useState(() => editorForm(post));
+  const [source, setSource] = useState<PostLanguage>(sourceSuggestion);
+  const [selection, setSelection] = useState<PostLanguage | null>(initialLanguage);
+  const [revision, setRevision] = useState(initialRevision);
+  const [knownSource, setKnownSource] = useState(!!post?.sourceLanguage);
+  const [savedTranslation, setSavedTranslation] = useState<PostTranslationText | null>(post?.translation ?? null);
   const [manual, setManual] = useState<PostTranslationText | null>(null);
   const [newTag, setNewTag] = useState<string>('');
   const [isPreview, setIsPreview] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [leaving, setLeaving] = useState(false);
+  const [uploadBusy, setUploadBusy] = useState(false);
   const [error, setError] = useState<string>('');
   const [success, setSuccess] = useState<string>('');
-
-  // 게시글 데이터 로드
-  useEffect(() => {
-    if (post) {
-      setSource(post.sourceLanguage ?? '');
-      setManual(null);
-      setFormData({
-        title: post.title,
-        content: post.content,
-        excerpt: post.excerpt || '',
-        tags: post.tags || [],
-        attachments: post.attachments || [],
-      });
-    }
-  }, [post]);
+  const active = selection ?? language;
+  const editingOriginal = active === source;
+  const editingText = editingOriginal ? formData : manual ?? savedTranslation ?? emptyText;
+  const editorBusy = isLoading || leaving;
 
   // 로그인 및 권한 확인
   useEffect(() => {
@@ -134,38 +128,48 @@ const EditPostPage: NextPage<EditPostPageProps> = ({ post, translationStatus }) 
   };
 
   const handleSubmit = async () => {
+    if (!validTranslationText(editingText) || editorBusy || uploadBusy) return;
     setIsLoading(true);
     setError('');
     setSuccess('');
 
     try {
-      const response = await fetch(`/api/posts/${post.id}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          title: formData.title,
-          content: formData.content,
-          excerpt: formData.excerpt || formData.content.substring(0, 200) + '...',
-          tags: formData.tags,
-          attachments: formData.attachments,
-          ...(source ? { sourceLanguage: source } : {}),
-          ...(manual ? { manualTranslation: manual } : {}),
-        }),
+      const next = editingOriginal ? {
+        ...formData, excerpt: formData.excerpt || formData.content.substring(0, 200) + '...',
+        revision, sourceLanguage: source, preserveTranslation: true,
+      } : {
+        revision, sourceLanguage: source,
+        manualTranslation: { title: editingText.title, excerpt: editingText.excerpt, content: editingText.content },
+      };
+      const response = await fetch(`/api/posts/${encodeURIComponent(post.id)}`, {
+        method: editingOriginal ? 'PUT' : 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(next),
       });
-
+      if (response.status === 413) { setError(t('postLanguages.tooLarge')); return; }
       const data = await response.json();
-
-      if (response.ok) {
-        setSuccess(t('postUpdated'));
-        setTimeout(() => {
-          router.push(`/blog/${post.id}`);
-        }, 1500);
+      if (!response.ok) {
+        setError(response.status === 409 ? t('postLanguages.conflict') : data.message || t('errorUpdatingPost'));
+        return;
+      }
+      setRevision(data.revision);
+      setKnownSource(true);
+      const keepEditing = editingOriginal ? manual !== null : JSON.stringify(formData) !== JSON.stringify(savedForm);
+      if (editingOriginal) {
+        const saved = { ...formData, excerpt: formData.excerpt || formData.content.substring(0, 200) + '...' };
+        setFormData(saved);
+        setSavedForm(saved);
       } else {
-        setError(data.message || t('errorUpdatingPost'));
+        setSavedTranslation({ title: editingText.title, excerpt: editingText.excerpt, content: editingText.content });
+        setManual(null);
+      }
+      setSuccess(t('postLanguages.saved', { language: postLanguageLabel(active, language) }));
+      if (!keepEditing) {
+        setLeaving(true);
+        window.location.assign(`/blog/${encodeURIComponent(post.id)}`);
       }
     } catch (error) {
+      setLeaving(false);
       setError(t('networkError'));
       console.error('Update post error:', error);
     } finally {
@@ -187,7 +191,7 @@ const EditPostPage: NextPage<EditPostPageProps> = ({ post, translationStatus }) 
 
   return (
     <Box>
-      <Box sx={{ mb: 3, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <Box sx={{ mb: 3, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
         <Typography variant="h4" component="h1">
           {t('editPost')}
         </Typography>
@@ -212,76 +216,42 @@ const EditPostPage: NextPage<EditPostPageProps> = ({ post, translationStatus }) 
         </Alert>
       )}
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: isPreview ? { xs: '1fr', md: '1fr 1fr' } : '1fr', gap: 3 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: isPreview ? { xs: 'minmax(0,1fr)', md: 'minmax(0,1fr) minmax(0,1fr)' } : 'minmax(0,1fr)', gap: 3 }}>
         <Paper sx={{ p: 3 }}>
-            <TextField select fullWidth label={t('originalLanguage')} size="small" sx={{ mb: 2 }}
-              value={source} onChange={e => { setSource(e.target.value as PostLanguage | ''); setManual(null); }}
-              disabled={isLoading || post.translation?.manual === true}>
-              {!post.sourceLanguage && <MenuItem value="">{t('optional')}</MenuItem>}
+            <PostLanguageTabs active={active} onChange={setSelection} disabled={editorBusy || uploadBusy} />
+            {!knownSource && <TextField select fullWidth label={t('originalLanguage')} size="small" sx={{ mb: 2 }}
+              value={source} onChange={e => { const next=e.target.value as PostLanguage; setSource(next); setSelection(next); }}
+              disabled={editorBusy || uploadBusy || Boolean(manual)}>
               <MenuItem value="ko">한국어</MenuItem>
               <MenuItem value="en">English</MenuItem>
-            </TextField>
-            <Box sx={{ mb: 3 }}>
-              <TextField
-                fullWidth
-                label={t('title')}
-                variant="outlined"
-                value={formData.title}
-                onChange={(e) => handleInputChange('title', e.target.value)}
-                disabled={isLoading}
-                required
-              />
+            </TextField>}
+            <Box role="tabpanel" id={editorPanelId(active)} aria-labelledby={editorTabId(active)} lang={active}>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                {t(editingOriginal ? 'postLanguages.originalNote' : 'postLanguages.translationNote',
+                  { language: postLanguageLabel(active, language) })}
+              </Typography>
+              {!editingOriginal && translationStatus && !savedTranslation && <Alert severity="info" sx={{ mb: 2 }}>
+                {t({ review: 'translationAdmin.editorNote', pending: 'translationPending', failed: 'translationFailed',
+                  disabled: 'translationDisabled', limit: 'translationLimit' }[translationStatus])}
+              </Alert>}
+              {(['title', 'excerpt', 'content'] as const).map((field) => (
+                <TextField key={field} fullWidth margin="normal" disabled={editorBusy} multiline={field !== 'title'}
+                  minRows={field === 'content' ? 9 : field === 'excerpt' ? 2 : undefined}
+                  maxRows={field === 'content' ? 18 : field === 'excerpt' ? 5 : undefined}
+                  required={field !== 'excerpt'}
+                  value={editingText[field]}
+                  placeholder={field === 'content' ? t('markdownHelper') : undefined}
+                  label={field === 'title' ? t('title') : field === 'content' ? t('content') : `${t('excerpt')} (${t('optional')})`}
+                  slotProps={{ htmlInput: { maxLength: { title: 300, excerpt: 1000, content: 500000 }[field] } }}
+                  onChange={e => {
+                    const value = e.target.value;
+                    if (editingOriginal) handleInputChange(field, value);
+                    else setManual(previous => ({ ...emptyText, ...savedTranslation, ...previous, [field]: value }));
+                  }} />
+              ))}
             </Box>
-
-            <Box sx={{ mb: 3 }}>
-              <TextField
-                fullWidth
-                label={t('content')}
-                variant="outlined"
-                multiline
-                rows={15}
-                value={formData.content}
-                onChange={(e) => handleInputChange('content', e.target.value)}
-                disabled={isLoading}
-                required
-                placeholder={t('markdownHelper')}
-              />
-            </Box>
-
-            {source && (
-              <Accordion disableGutters sx={{ mb: 3 }}>
-                <AccordionSummary expandIcon={<ExpandMoreIcon />}>{t('editTranslation')} ({source === 'ko' ? 'English' : '한국어'})</AccordionSummary>
-                <AccordionDetails>
-                  <Stack spacing={2}>
-                    {translationStatus && <Typography variant="body2" color="text.secondary">{t({
-                      review: 'translationAdmin.editorNote', pending: 'translationPending', failed: 'translationFailed', disabled: 'translationDisabled', limit: 'translationLimit',
-                    }[translationStatus])}</Typography>}
-                    {(['title', 'excerpt', 'content'] as const).map((key) => {
-                      const original = source === post.sourceLanguage ? post.translation : undefined;
-                      const value = manual?.[key] ?? original?.[key] ?? '';
-                      return <TextField key={key} fullWidth disabled={isLoading} multiline={key !== 'title'}
-                        minRows={key === 'content' ? 4 : undefined} value={value}
-                        label={t({ title: 'translationTitle', excerpt: 'translationExcerpt', content: 'translationContent' }[key] as 'translationTitle' | 'translationExcerpt' | 'translationContent')}
-                        onChange={e => setManual({ title: original?.title ?? '', excerpt: original?.excerpt ?? '', content: original?.content ?? '', ...manual, [key]: e.target.value })} />;
-                    })}
-                  </Stack>
-                </AccordionDetails>
-              </Accordion>
-            )}
-            <Box sx={{ mb: 3 }}>
-              <TextField
-                fullWidth
-                label={`${t('excerpt')} (${t('optional')})`}
-                variant="outlined"
-                multiline
-                rows={3}
-                value={formData.excerpt}
-                onChange={(e) => handleInputChange('excerpt', e.target.value)}
-                disabled={isLoading}
-                placeholder={t('excerptHelper')}
-              />
-            </Box>
-
+            {editingOriginal && <>
+              <Typography variant="subtitle2" sx={{ mt: 3, mb: 1 }}>{t('postLanguages.shared')}</Typography>
             <Box sx={{ mb: 3 }}>
               <Typography variant="subtitle2" gutterBottom>
                 {t('tags')}
@@ -293,14 +263,14 @@ const EditPostPage: NextPage<EditPostPageProps> = ({ post, translationStatus }) 
                     label={tag}
                     onDelete={() => handleRemoveTag(tag)}
                     color="primary"
-                    disabled={isLoading}
+                    disabled={editorBusy}
                   />
                 ))}
               </Box>
               <Box sx={{ display: 'flex', gap: 1 }}>
                 <TextField
                   size="small"
-                  placeholder={t('tagPlaceholder')}
+                  label={t('tagPlaceholder')}
                   value={newTag}
                   onChange={(e) => setNewTag(e.target.value)}
                   onKeyDown={(e) => {
@@ -309,13 +279,13 @@ const EditPostPage: NextPage<EditPostPageProps> = ({ post, translationStatus }) 
                       handleAddTag();
                     }
                   }}
-                  disabled={isLoading}
+                  disabled={editorBusy}
                 />
                 <Button
                   variant="outlined"
                   startIcon={<AddIcon />}
                   onClick={handleAddTag}
-                  disabled={isLoading}
+                  disabled={editorBusy}
                 >
                   {t('add')}
                 </Button>
@@ -330,23 +300,27 @@ const EditPostPage: NextPage<EditPostPageProps> = ({ post, translationStatus }) 
               }
               postDate={post.date}
               maxFiles={1000}
+              disabled={editorBusy}
+              onUploadBusy={setUploadBusy}
             />
 
-            <Box sx={{ display: 'flex', gap: 2 }}>
+            </>}
+            <Box sx={{ display: 'flex', gap: 2, mt: 3, flexWrap: 'wrap' }}>
               <Button
                 variant="contained"
-                startIcon={isLoading ? <CircularProgress size={20} /> : <SaveIcon />}
+                sx={{ textTransform: 'none' }}
+                startIcon={editorBusy ? <CircularProgress size={20} /> : <SaveIcon />}
                 onClick={handleSubmit}
-                disabled={isLoading || !formData.title || !formData.content || Boolean(manual && (!manual.title.trim() || !manual.content.trim()))}
-                fullWidth
+                disabled={editorBusy || uploadBusy || !validTranslationText(editingText)}
               >
-                {isLoading ? t('saving') : t('editPost')}
+                {editorBusy ? t('saving') : t(editingOriginal || savedTranslation ? 'postLanguages.saveOne' : 'postLanguages.publishOne',
+                  { language: postLanguageLabel(active, language) })}
               </Button>
               <Button
                 variant="outlined"
                 startIcon={<PreviewIcon />}
                 onClick={() => setIsPreview(!isPreview)}
-                disabled={isLoading}
+                disabled={editorBusy}
               >
                 {isPreview ? t('edit') : t('preview')}
               </Button>
@@ -354,12 +328,12 @@ const EditPostPage: NextPage<EditPostPageProps> = ({ post, translationStatus }) 
           </Paper>
 
         {isPreview && (
-          <Paper sx={{ p: 3, position: 'sticky', top: 20 }}>
+          <Paper lang={active} sx={{ p: 3, position: 'sticky', top: 20, minWidth: 0, overflowWrap: 'anywhere' }}>
               <Typography variant="h5" gutterBottom>
-                {t('preview')}
+                {t('preview')} · {postLanguageLabel(active, language)}
               </Typography>
               <Typography variant="h4" gutterBottom sx={{ mt: 2 }}>
-                {formData.title || t('noTitle')}
+                {editingText.title || t('noTitle')}
               </Typography>
               <Box sx={{ mb: 2 }}>
                 {formData.tags.map((tag) => (
@@ -404,7 +378,7 @@ const EditPostPage: NextPage<EditPostPageProps> = ({ post, translationStatus }) 
                 }}
               >
                 <BlogMarkdown>
-                  {formData.content || `*${t('contentPlaceholder')}*`}
+                  {editingText.content || `*${t('contentPlaceholder')}*`}
                 </BlogMarkdown>
               </Box>
             </Paper>
@@ -435,8 +409,12 @@ export const getServerSideProps: GetServerSideProps<EditPostPageProps> = async (
     props: {
       post: toPublicPost(post),
       translationStatus: postTranslationStatus(id),
+      initialRevision: postEditRevision(post),
+      initialLanguage: isPostLanguage(context.query.lang) ? context.query.lang : null,
     },
   };
 };
 
-export default EditPostPage;
+export default function EditPostRoute(props: EditPostPageProps) {
+  return <EditPostPage key={props.post?.id} {...props} />;
+}

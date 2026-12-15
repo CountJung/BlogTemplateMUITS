@@ -1,5 +1,6 @@
-import { suggestPostLanguage } from '../../lib/translation-state';
-import type { PostLanguage } from '../../types/blog';
+import { oppositeLanguage, validTranslationText } from '../../lib/translation-state';
+import PostLanguageTabs, { editorTabId, editorPanelId, postLanguageLabel } from '../../components/PostLanguageTabs';
+import type { PostLanguage, PostTranslationText } from '../../types/blog';
 import BlogMarkdown from '../../components/BlogMarkdown';
 import React, { useState } from 'react';
 import type { NextPage } from 'next';
@@ -8,10 +9,8 @@ import {
   Paper,
   Typography,
   TextField,
-  MenuItem,
   Button,
   Chip,
-  Grid,
   Alert,
   CircularProgress,
 } from '@mui/material';
@@ -42,11 +41,20 @@ const CreatePostPage: NextPage = () => {
     attachments: [],
   });
   
-  const [source, setSource] = useState<PostLanguage | 'auto'>('auto');
-  const suggested = suggestPostLanguage(formData.title, formData.content, language);
+  const [selection, setSelection] = useState<PostLanguage>();
+  const active = selection ?? language;
+  const [localized, setLocalized] = useState<Record<PostLanguage, PostTranslationText>>({
+    ko: { title: '', excerpt: '', content: '' }, en: { title: '', excerpt: '', content: '' },
+  });
+  const activeText = localized[active];
+  const otherText = localized[oppositeLanguage(active)];
+  const bothValid = validTranslationText(activeText) && validTranslationText(otherText);
+  const otherStarted = Object.values(otherText).some(value => value.trim());
+  const ready = validTranslationText(activeText) && (!otherStarted || bothValid);
   const [newTag, setNewTag] = useState<string>('');
   const [isPreview, setIsPreview] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [uploadBusy, setUploadBusy] = useState(false);
   const [error, setError] = useState<string>('');
   const [success, setSuccess] = useState<string>('');
 
@@ -60,12 +68,8 @@ const CreatePostPage: NextPage = () => {
     }
   }, [status, session, router]);
 
-  const handleInputChange = (field: keyof CreatePostPageState['formData'], value: string) => {
-    setFormData(prev => ({
-      ...prev,
-      [field]: value,
-    }));
-  };
+  const handleInputChange = (field: keyof PostTranslationText, value: string) =>
+    setLocalized(previous => ({ ...previous, [active]: { ...previous[active], [field]: value } }));
 
   const handleAddTag = () => {
     if (newTag.trim() && !formData.tags.includes(newTag.trim())) {
@@ -85,13 +89,14 @@ const CreatePostPage: NextPage = () => {
   };
 
   const handleSubmit = async () => {
+    if (!ready || isLoading || success || uploadBusy) return;
     setIsLoading(true);
     setError('');
     setSuccess('');
 
     try {
       // ID 생성 (제목을 기반으로 URL-safe한 형태로)
-      const id = formData.title
+      const id = activeText.title
         .toLowerCase()
         .replace(/[^a-z0-9가-힣]/g, '-')
         .replace(/-+/g, '-')
@@ -99,10 +104,10 @@ const CreatePostPage: NextPage = () => {
 
       const postData = {
         id,
-        title: formData.title,
-        content: formData.content,
-        sourceLanguage: source === 'auto' ? suggested : source,
-        excerpt: formData.excerpt || formData.content.substring(0, 200) + '...',
+        ...activeText,
+        sourceLanguage: active,
+        ...(bothValid ? { manualTranslation: otherText } : {}),
+        excerpt: activeText.excerpt || activeText.content.substring(0, 200) + '...',
         tags: formData.tags,
         author: session?.user?.name || t('anonymous'),
         date: new Date().toISOString().split('T')[0],
@@ -124,6 +129,7 @@ const CreatePostPage: NextPage = () => {
           router.push(`/blog/${id}`);
         }, 1500);
       } else {
+        if (response.status === 413) { setError(t('postLanguages.tooLarge')); return; }
         const errorData = await response.json();
         setError(errorData.message || t('errorCreatingPost'));
       }
@@ -178,7 +184,7 @@ const CreatePostPage: NextPage = () => {
 
       <Box sx={{
         display: 'grid',
-        gridTemplateColumns: isPreview ? { xs: '1fr', md: '1fr 1fr' } : '1fr',
+        gridTemplateColumns: isPreview ? { xs: 'minmax(0,1fr)', md: 'minmax(0,1fr) minmax(0,1fr)' } : 'minmax(0,1fr)',
         gap: 3
       }}>
         {/* 입력 폼 */}
@@ -188,32 +194,35 @@ const CreatePostPage: NextPage = () => {
               {t('postInfo')}
             </Typography>
 
-            <TextField select fullWidth label={t('originalLanguage')} size="small" sx={{ mb: 2 }}
-              value={source} onChange={e => setSource(e.target.value as PostLanguage | 'auto')} disabled={isLoading}>
-              <MenuItem value="auto">{t('automaticLanguage')} ({suggested === 'ko' ? '한국어' : 'English'})</MenuItem>
-              <MenuItem value="ko">한국어</MenuItem>
-              <MenuItem value="en">English</MenuItem>
-            </TextField>
+            <PostLanguageTabs active={active} onChange={setSelection} disabled={isLoading || !!success || uploadBusy} />
+            <Box role="tabpanel" id={editorPanelId(active)} aria-labelledby={editorTabId(active)} lang={active}>
+              <Typography color="text.secondary" variant="body2">
+                {t('postLanguages.createNote', { language: postLanguageLabel(active, language) })}
+              </Typography>
+              <TextField fullWidth required label={t('title')} value={activeText.title} margin="normal"
+                onChange={e => handleInputChange('title', e.target.value)} disabled={isLoading || !!success}
+                slotProps={{ htmlInput: { maxLength: 300 } }} />
+              <TextField fullWidth label={`${t('excerpt')} (${t('optional')})`} value={activeText.excerpt} margin="normal"
+                onChange={e => handleInputChange('excerpt', e.target.value)} disabled={isLoading || !!success}
+                multiline rows={2} helperText={t('excerptHelper')} slotProps={{ htmlInput: { maxLength: 1000 } }} />
             <TextField
               fullWidth
-              label={t('title')}
-              value={formData.title}
-              onChange={(e) => handleInputChange('title', e.target.value)}
-              margin="normal"
-              required
-            />
-
-            <TextField
-              fullWidth
-              label={`${t('excerpt')} (${t('optional')})`}
-              value={formData.excerpt}
-              onChange={(e) => handleInputChange('excerpt', e.target.value)}
+              label={`${t('content')} (Markdown)`}
+              value={activeText.content}
+              onChange={(e) => handleInputChange('content', e.target.value)}
               margin="normal"
               multiline
-              rows={2}
-              helperText={t('excerptHelper')}
+              minRows={9}
+              maxRows={18}
+              disabled={isLoading || !!success}
+              required
+              helperText={t('markdownHelper')}
             />
 
+            </Box>
+            {otherStarted && !validTranslationText(otherText) && <Alert severity="info" sx={{ my: 2 }}>
+              {t('postLanguages.incomplete', { language: postLanguageLabel(oppositeLanguage(active), language) })}
+            </Alert>}
             {/* 태그 입력 */}
             <Box sx={{ mt: 2, mb: 2 }}>
               <Typography variant="subtitle2" gutterBottom>
@@ -233,7 +242,7 @@ const CreatePostPage: NextPage = () => {
               <Box sx={{ display: 'flex', gap: 1 }}>
                 <TextField
                   size="small"
-                  placeholder={t('tagPlaceholder')}
+                  label={t('tagPlaceholder')}
                   value={newTag}
                   onChange={(e) => setNewTag(e.target.value)}
                   onKeyDown={(e) => {
@@ -254,18 +263,6 @@ const CreatePostPage: NextPage = () => {
               </Box>
             </Box>
 
-            <TextField
-              fullWidth
-              label={`${t('content')} (Markdown)`}
-              value={formData.content}
-              onChange={(e) => handleInputChange('content', e.target.value)}
-              margin="normal"
-              multiline
-              rows={15}
-              required
-              helperText={t('markdownHelper')}
-            />
-
             {/* 파일 업로더 */}
             <FileUploader
               attachments={formData.attachments || []}
@@ -274,16 +271,19 @@ const CreatePostPage: NextPage = () => {
               }
               postDate={new Date().toISOString().split('T')[0]}
               maxFiles={1000}
+              disabled={isLoading || !!success}
+              onUploadBusy={setUploadBusy}
             />
 
-            <Box sx={{ mt: 3, display: 'flex', gap: 2 }}>
+            <Box sx={{ mt: 3, display: 'flex', gap: 2, flexWrap: 'wrap' }}>
               <Button
                 variant="contained"
+                sx={{ textTransform: 'none' }}
                 onClick={handleSubmit}
-                disabled={!formData.title.trim() || !formData.content.trim() || isLoading}
+                disabled={!ready || isLoading || !!success || uploadBusy}
                 startIcon={isLoading ? <CircularProgress size={20} /> : <SaveIcon />}
               >
-                {isLoading ? t('saving') : t('save')}
+                {isLoading ? t('saving') : bothValid ? t('postLanguages.publishBoth') : t('postLanguages.publishOne', { language: postLanguageLabel(active, language) })}
               </Button>
               
               <Button
@@ -300,13 +300,13 @@ const CreatePostPage: NextPage = () => {
         {/* 미리보기 */}
         {isPreview && (
           <Box>
-            <Paper sx={{ p: 3 }}>
+            <Paper lang={active} sx={{ p: 3, minWidth: 0 }}>
               <Typography variant="h6" gutterBottom>
-                {t('preview')}
+                {t('preview')} · {postLanguageLabel(active, language)}
               </Typography>
               
               <Typography variant="h5" component="h2" gutterBottom>
-                {formData.title || t('titlePlaceholder')}
+                {activeText.title || t('titlePlaceholder')}
               </Typography>
 
               {formData.tags.length > 0 && (
@@ -341,7 +341,7 @@ const CreatePostPage: NextPage = () => {
                 }}
               >
                 <BlogMarkdown>
-                  {formData.content || `*${t('contentPlaceholder')}*`}
+                  {activeText.content || `*${t('contentPlaceholder')}*`}
                 </BlogMarkdown>
               </Box>
             </Paper>

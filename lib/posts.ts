@@ -29,6 +29,18 @@ type SearchEntry = PostMeta & {
 function revision(post: Pick<BlogPost, 'sourceLanguage' | 'title' | 'excerpt' | 'content'>): string {
   return createHash('sha256').update(JSON.stringify([post.sourceLanguage, post.title, post.excerpt, post.content.trim()])).digest('hex');
 }
+export function postEditRevision(post: BlogPost): string {
+  return createHash('sha256').update(JSON.stringify([
+    post.sourceLanguage, post.title, post.excerpt, post.content, publishedTranslation(post) ?? null,
+    post.tags, post.attachments ?? [], post.authorEmail ?? null,
+  ])).digest('hex');
+}
+
+function reviewedTranslation(text: PostTranslationText, source: PostLanguage) {
+  return { title: text.title, excerpt: text.excerpt, content: text.content,
+    language: oppositeLanguage(source), manual: true };
+}
+
 const maxMachineLength = 40_000;
 
 function reviewStatus(post: StoredPost): ReviewStatus {
@@ -262,7 +274,7 @@ export function savePost(postData: PostFormData): PostSaveResult {
       const invalid = validatePostInput(postData);
       if (invalid) return { success: false, error: invalid };
       const { id, content, date, manualTranslation, sourceLanguage, ...frontmatter } = postData;
-      if (manualTranslation) return { success: false, error: 'Save the original before editing its translation' };
+      if (manualTranslation && !sourceLanguage) return { success: false, error: 'Select the source language first' };
       if (findPostPath(id)) return { success: false, error: 'Post already exists' };
     
       // 날짜가 없으면 현재 날짜 사용
@@ -276,7 +288,10 @@ export function savePost(postData: PostFormData): PostSaveResult {
       if (inspect(fullPath)) return { success: false, error: 'Post already exists' };
     
       // Front matter와 content를 결합 (date 포함)
-      const fileContent = matter.stringify(content, { ...frontmatter, date: postDate, ...(sourceLanguage ? { sourceLanguage } : {}) }, {});
+      const fileContent = matter.stringify(content, { ...frontmatter, date: postDate,
+      ...(sourceLanguage ? { sourceLanguage } : {}),
+      ...(manualTranslation && sourceLanguage ? { translation: reviewedTranslation(manualTranslation, sourceLanguage) } : {}),
+    }, {});
     
       writePost(fullPath, fileContent);
     
@@ -289,7 +304,7 @@ export function savePost(postData: PostFormData): PostSaveResult {
 }
 
 // 게시글 수정
-export function updatePost(id: string, postData: PostFormData): PostSaveResult {
+export function updatePost(id: string, postData: PostFormData, options: { expected?: string; preserveTranslation?: boolean } = {}): PostSaveResult {
   try {
     return withStoreLock(() => {
       const invalid = validatePostInput({ ...postData, id });
@@ -302,6 +317,7 @@ export function updatePost(id: string, postData: PostFormData): PostSaveResult {
       }
 
       const current = readPost(fullPath);
+      if (options.expected !== undefined && postEditRevision(current) !== options.expected) return { success: false, error: 'POST_CHANGED' };
       if (current.authorEmail !== postData.authorEmail) return { success: false, error: 'Post owner changed' };
       const { content, manualTranslation, sourceLanguage: selectedLanguage, ...frontmatter } = postData;
       const sourceLanguage = selectedLanguage ?? current.sourceLanguage;
@@ -309,26 +325,47 @@ export function updatePost(id: string, postData: PostFormData): PostSaveResult {
       if (tr?.manual && sourceLanguage !== current.sourceLanguage) return { success: false, error: 'Cannot change the source language of a manually translated post' };
       if (manualTranslation && !isPostLanguage(sourceLanguage)) return { success: false, error: 'Select the source language first' };
       const sameLanguage = sourceLanguage === current.sourceLanguage;
+      const retain = options.preserveTranslation && sameLanguage && tr;
+      // Original-only editor must not invalidate or silently replace the other published language.
+      const protectMachine = Boolean(retain && !tr.manual);
       const sameRevision = revision({ ...postData, sourceLanguage }) === revision(current);
       const fileContent = matter.stringify(content, {
         ...frontmatter, id, author: current.author, ...(current.authorEmail ? { authorEmail: current.authorEmail } : {}),
         date: current.date, views: current.views,
         ...(sourceLanguage ? { sourceLanguage } : {}),
-        ...(manualTranslation && sourceLanguage ? { translation: { ...manualTranslation, language: oppositeLanguage(sourceLanguage), manual: true } } :
-          sameLanguage && tr && (tr.manual || sameRevision) ? { translation: tr, ...(current.translationKey ? { translationKey: current.translationKey } : {}) } : {}),
-        ...((current.translationReviewOnly || !current.sourceLanguage) && !manualTranslation ? { translationReviewOnly: true } : {}),
+        ...(manualTranslation && sourceLanguage ? { translation: reviewedTranslation(manualTranslation, sourceLanguage) } :
+          sameLanguage && tr && (tr.manual || sameRevision || retain) ? { translation: tr, ...(current.translationKey ? { translationKey: current.translationKey } : {}) } : {}),
+        ...((current.translationReviewOnly || !current.sourceLanguage || protectMachine) && !manualTranslation ? { translationReviewOnly: true } : {}),
         ...(current.translationDraft && !manualTranslation ? { translationDraft: current.translationDraft } : {}),
         ...(sameRevision && current.translationFailure && !manualTranslation ? { translationFailure: current.translationFailure } : {}),
       }, {});
 
       writePost(fullPath, fileContent);
-    
-      return { success: true, id };
+      return { success: true, id, revision: postEditRevision(readPost(fullPath)) };
     });
   } catch (error) {
     console.error('Error updating post:', error);
     return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
   }
+}
+
+export function updatePostTranslation(id: string, expectedOwner: string | undefined, expected: string,
+  source: PostLanguage, text: PostTranslationText): PostSaveResult {
+  return withStoreLock(() => {
+    const fullPath = findPostPath(id);
+    if (!fullPath || !validTranslationText(text) || !isPostLanguage(source)) return { success: false, error: 'INVALID_TRANSLATION' };
+    const post = readPost(fullPath);
+    if (post.authorEmail !== expectedOwner || postEditRevision(post) !== expected ||
+      (isPostLanguage(post.sourceLanguage) && post.sourceLanguage !== source)) return { success: false, error: 'POST_CHANGED' };
+    const { data, content } = matter(fs.readFileSync(/* turbopackIgnore: true */ fullPath, 'utf8'), {});
+    data.sourceLanguage = source;
+    data.translation = reviewedTranslation(text, source);
+    delete data.translationDraft;
+    delete data.translationFailure;
+    delete data.translationKey;
+    writePost(fullPath, matter.stringify(content, data, {}));
+    return { success: true, id, revision: postEditRevision(readPost(fullPath)) };
+  });
 }
 
 export function getPendingPostTranslation(now = Date.now()) {

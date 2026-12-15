@@ -22,7 +22,7 @@ export function validatePostInput(input: unknown): string | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return '게시글 형식이 올바르지 않습니다.';
   const data = input as Partial<PostFormData>;
   if (data.sourceLanguage !== undefined && !isPostLanguage(data.sourceLanguage)) return '지원하지 않는 원문 언어입니다.';
-  if (data.manualTranslation !== undefined && !validTranslationText(data.manualTranslation)) return '번역 제목과 본문을 확인하세요.';
+  if (data.manualTranslation !== undefined && (!isPostLanguage(data.sourceLanguage) || !validTranslationText(data.manualTranslation))) return '번역 제목과 본문을 확인하세요.';
   if (!isValidPostId(data.id)) return '유효하지 않은 게시글 ID입니다.';
   if (typeof data.title !== 'string' || !data.title.trim() || data.title.length > 300) return '제목은 1~300자여야 합니다.';
   if (typeof data.content !== 'string' || !data.content.trim() || data.content.length > 500000) return '내용은 1~500000자여야 합니다.';

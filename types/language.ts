@@ -2,6 +2,20 @@ export type Language = 'ko' | 'en';
 
 export interface Translations {
   common: {
+    postLanguages: {
+      tooLarge: string;
+      label: string;
+      createNote: string;
+      incomplete: string;
+      publishOne: string;
+      publishBoth: string;
+      originalNote: string;
+      translationNote: string;
+      shared: string;
+      saveOne: string;
+      saved: string;
+      conflict: string;
+    };
     translationAdmin: {
       discard: string;
       confirmDiscard: string;
