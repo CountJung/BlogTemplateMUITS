@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const matter = require('gray-matter');
+const { execFileSync } = require('node:child_process');
 const { chromium } = require('playwright');
 
 module.exports = async function browserSmoke(origin, runtime, writer) {
@@ -89,13 +90,13 @@ module.exports = async function browserSmoke(origin, runtime, writer) {
     await page.waitForURL(url);
 
     // The first response after the ISR interval may still be stale.
-    const deadline = Date.now() + 30000;
+    const deadline = Date.now() + 40000;
     const heading = page.getByRole('heading', { name: title, exact: true });
     while (!(await heading.isVisible()) && Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, 1000));
-      await page.reload();
+      await page.goto(url + '?refresh=' + Date.now());
     }
-    assert.ok(await heading.isVisible(), 'Edited detail did not refresh');
+    assert.ok(await heading.isVisible(), 'Edited detail did not refresh: ' + JSON.stringify(await page.getByRole('heading').allTextContents()));
     await page.getByText(caption, { exact: true }).waitFor();
     const image = page.getByRole('img', { name: 'Local fixture' });
     await image.waitFor();
@@ -166,6 +167,83 @@ module.exports = async function browserSmoke(origin, runtime, writer) {
       }));
       assert.ok(evaluated, 'No report-only event for inline style probe');
     } else assert.deepEqual(observed, []);
+    await page.evaluate(() => { localStorage.setItem('language', 'ko'); localStorage.setItem('theme-mode', 'light'); });
+    await page.goto(origin + '/blog/create');
+    const localeSelector = page.getByRole('combobox', { name: /^(원문 언어|Original language)$/ });
+    await localeSelector.waitFor();
+    await localeSelector.press('Enter');
+    await page.getByRole('option', { name: '한국어', exact: true }).press('Enter');
+    const makeTranslation = async (source, title, text, targetTitle, targetBody) => {
+      const id = 'browser-translation-' + source;
+      const saved = await page.request.post(origin + '/api/posts', {
+        headers: { Origin: origin },
+        data: { id, title, content: text, excerpt: '', sourceLanguage: source, date: '2026-12-15', tags: [] },
+      });
+      assert.equal(saved.status(), 201);
+      const postUrl = origin + '/blog/' + id;
+      await page.goto(postUrl);
+      await page.getByRole('heading', { name: title, exact: true }).waitFor();
+      execFileSync(process.execPath, ['-r', require.resolve('./helpers/register-tsx.cjs'), '-e',
+        'const assert=require("node:assert/strict"); const {processPendingTranslation}=require(process.argv[1]);' +
+        'processPendingTranslation(async (locale, field)=>{assert.equal(locale,process.argv[2]);return field.map((text,i)=>!text?"":i===0?process.argv[3]:process.argv[4]);})' +
+        '.then(value=>assert.equal(value,"translated")).catch(error=>{console.error(error);process.exitCode=1;});',
+        require.resolve('../lib/translation-worker.ts'), source, targetTitle, targetBody], { cwd: runtime });
+      const target = source === 'ko' ? 'en' : 'ko';
+      const setLang = l => page.evaluate(value => localStorage.setItem('language', value), l);
+      await setLang(target);
+      const until = Date.now() + 25000;
+      const expected = page.getByRole('heading', { name: targetTitle, exact: true });
+      while (!(await expected.isVisible()) && Date.now() < until) {
+        await page.waitForTimeout(1200);
+        await page.reload();
+      }
+      assert.ok(await expected.isVisible(), 'Stored translation should replace the title in the matching locale');
+      await page.getByText(targetBody, { exact: true }).waitFor();
+      await page.getByText(/^(기계 번역|Machine translation)$/).waitFor();
+      const proof = process.env.BLOG_TRANSLATION_PROOF_DIR;
+      if (proof) {
+        fs.mkdirSync(proof, { recursive: true });
+        for (const theme of ['light', 'dark']) {
+          await page.evaluate(mode => localStorage.setItem('theme-mode', mode), theme);
+          await page.reload();
+          const bg = theme === 'dark' ? 'rgb(18, 18, 18)' : 'rgb(255, 255, 255)';
+          await page.waitForFunction(value => getComputedStyle(document.body).backgroundColor === value, bg);
+          for (const width of [390,1440]) {
+            await page.setViewportSize({ width, height: 900 });
+            await expected.waitFor();
+            assert.ok(await expected.evaluate(el => el.getBoundingClientRect().right <= innerWidth));
+            await page.screenshot({ path: path.join(proof, [target,theme,width].join('-')+'.png') });
+          }
+        }
+        await page.setViewportSize({ width: 1280, height: 900 });
+      }
+      await page.getByRole('button', { name: /^(Switch to English|한국어로 변경)$/ }).click();
+      await page.getByRole('heading', { name: title, exact: true }).waitFor();
+      await setLang('ko');
+      if (source === 'ko') {
+        await page.getByRole('link', { name: '수정', exact: true }).click();
+        await page.getByRole('button', { name: /번역판 직접 편집/ }).click();
+        await page.getByRole('textbox', { name: /번역 제목/ }).fill('Human corrected title');
+        if (proof) {
+          await page.setViewportSize({ width: 390, height: 900 });
+          await page.getByRole('textbox', { name: /번역 제목/ }).scrollIntoViewIfNeeded();
+          await page.screenshot({ path: path.join(proof, 'manual-editor-390.png') });
+          await page.setViewportSize({ width: 1280, height: 900 });
+        }
+        const [edited] = await Promise.all([
+          response('/api/posts/' + id, 'PUT'),
+          page.getByRole('button', { name: '게시글 수정', exact: true }).click(),
+        ]);
+        assert.equal(edited.status(), 200);
+        const record = matter(fs.readFileSync(path.join(runtime, 'content/posts/2026/12/15/' + id + '.md'), 'utf8'));
+        assert.equal(record.data.translation.title, 'Human corrected title');
+        assert.equal(record.data.translation.manual, true);
+        assert.equal(record.content.trim(), text);
+      }
+    };
+    await makeTranslation('ko', '한글 번역 테스트', '원본 한국어 본문', 'English translation proof', 'English translated body');
+    await makeTranslation('en', 'English source proof', 'Original English body', '영문 번역 확인', '한글로 번역된 본문');
+
     assert.deepEqual(errors, []);
     console.log('Browser smoke passed:', browser.version(), 'edit, upload, comment, download, no page or console errors');
   } finally {

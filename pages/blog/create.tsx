@@ -1,3 +1,5 @@
+import { suggestPostLanguage } from '../../lib/translation-state';
+import type { PostLanguage } from '../../types/blog';
 import BlogMarkdown from '../../components/BlogMarkdown';
 import React, { useState } from 'react';
 import type { NextPage } from 'next';
@@ -6,6 +8,7 @@ import {
   Paper,
   Typography,
   TextField,
+  MenuItem,
   Button,
   Chip,
   Grid,
@@ -25,7 +28,7 @@ import { useLanguage } from '../../contexts/LanguageContext';
 import ScrollToTop from '../../components/ScrollToTop';
 
 const CreatePostPage: NextPage = () => {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { data: session, status } = useSession();
   const router = useRouter();
   
@@ -39,6 +42,8 @@ const CreatePostPage: NextPage = () => {
     attachments: [],
   });
   
+  const [source, setSource] = useState<PostLanguage | 'auto'>('auto');
+  const suggested = suggestPostLanguage(formData.title, formData.content, language);
   const [newTag, setNewTag] = useState<string>('');
   const [isPreview, setIsPreview] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -96,6 +101,7 @@ const CreatePostPage: NextPage = () => {
         id,
         title: formData.title,
         content: formData.content,
+        sourceLanguage: source === 'auto' ? suggested : source,
         excerpt: formData.excerpt || formData.content.substring(0, 200) + '...',
         tags: formData.tags,
         author: session?.user?.name || t('anonymous'),
@@ -182,6 +188,12 @@ const CreatePostPage: NextPage = () => {
               {t('postInfo')}
             </Typography>
 
+            <TextField select fullWidth label={t('originalLanguage')} size="small" sx={{ mb: 2 }}
+              value={source} onChange={e => setSource(e.target.value as PostLanguage | 'auto')} disabled={isLoading}>
+              <MenuItem value="auto">{t('automaticLanguage')} ({suggested === 'ko' ? '한국어' : 'English'})</MenuItem>
+              <MenuItem value="ko">한국어</MenuItem>
+              <MenuItem value="en">English</MenuItem>
+            </TextField>
             <TextField
               fullWidth
               label={t('title')}

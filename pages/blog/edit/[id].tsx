@@ -9,6 +9,11 @@ import {
   Paper,
   Typography,
   TextField,
+  MenuItem,
+  Accordion,
+  AccordionSummary,
+  AccordionDetails,
+  Stack,
   Button,
   Chip,
   Alert,
@@ -19,12 +24,13 @@ import {
   Preview as PreviewIcon,
   Add as AddIcon,
   ArrowBack as BackIcon,
+  ExpandMore as ExpandMoreIcon,
 } from '@mui/icons-material';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
-import { getPostById } from '../../../lib/posts';
-import { BlogPost, FileAttachment } from '../../../types/blog';
+import { getPostById, postTranslationStatus } from '../../../lib/posts';
+import { BlogPost, FileAttachment, PostLanguage, PostTranslationText } from '../../../types/blog';
 import FileUploader from '../../../components/FileUploader';
 import { useLanguage } from '../../../contexts/LanguageContext';
 import ScrollToTop from '../../../components/ScrollToTop';
@@ -32,9 +38,10 @@ import 'highlight.js/styles/github-dark.css';
 
 interface EditPostPageProps {
   post: BlogPost | null;
+  translationStatus: ReturnType<typeof postTranslationStatus>;
 }
 
-const EditPostPage: NextPage<EditPostPageProps> = ({ post }) => {
+const EditPostPage: NextPage<EditPostPageProps> = ({ post, translationStatus }) => {
   const { t } = useLanguage();
   const { data: session, status } = useSession();
   const router = useRouter();
@@ -47,6 +54,8 @@ const EditPostPage: NextPage<EditPostPageProps> = ({ post }) => {
     attachments: [] as FileAttachment[],
   });
   
+  const [source, setSource] = useState<PostLanguage | ''>(post?.sourceLanguage ?? '');
+  const [manual, setManual] = useState<PostTranslationText | null>(null);
   const [newTag, setNewTag] = useState<string>('');
   const [isPreview, setIsPreview] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -56,6 +65,8 @@ const EditPostPage: NextPage<EditPostPageProps> = ({ post }) => {
   // 게시글 데이터 로드
   useEffect(() => {
     if (post) {
+      setSource(post.sourceLanguage ?? '');
+      setManual(null);
       setFormData({
         title: post.title,
         content: post.content,
@@ -139,6 +150,8 @@ const EditPostPage: NextPage<EditPostPageProps> = ({ post }) => {
           excerpt: formData.excerpt || formData.content.substring(0, 200) + '...',
           tags: formData.tags,
           attachments: formData.attachments,
+          ...(source ? { sourceLanguage: source } : {}),
+          ...(manual ? { manualTranslation: manual } : {}),
         }),
       });
 
@@ -201,6 +214,13 @@ const EditPostPage: NextPage<EditPostPageProps> = ({ post }) => {
 
       <Box sx={{ display: 'grid', gridTemplateColumns: isPreview ? { xs: '1fr', md: '1fr 1fr' } : '1fr', gap: 3 }}>
         <Paper sx={{ p: 3 }}>
+            <TextField select fullWidth label={t('originalLanguage')} size="small" sx={{ mb: 2 }}
+              value={source} onChange={e => { setSource(e.target.value as PostLanguage | ''); setManual(null); }}
+              disabled={isLoading || post.translation?.manual === true}>
+              {!post.sourceLanguage && <MenuItem value="">{t('optional')}</MenuItem>}
+              <MenuItem value="ko">한국어</MenuItem>
+              <MenuItem value="en">English</MenuItem>
+            </TextField>
             <Box sx={{ mb: 3 }}>
               <TextField
                 fullWidth
@@ -228,6 +248,26 @@ const EditPostPage: NextPage<EditPostPageProps> = ({ post }) => {
               />
             </Box>
 
+            {source && (
+              <Accordion disableGutters sx={{ mb: 3 }}>
+                <AccordionSummary expandIcon={<ExpandMoreIcon />}>{t('editTranslation')} ({source === 'ko' ? 'English' : '한국어'})</AccordionSummary>
+                <AccordionDetails>
+                  <Stack spacing={2}>
+                    {translationStatus && <Typography variant="body2" color="text.secondary">{t({
+                      pending: 'translationPending', failed: 'translationFailed', disabled: 'translationDisabled', limit: 'translationLimit',
+                    }[translationStatus] as 'translationPending' | 'translationFailed' | 'translationDisabled' | 'translationLimit')}</Typography>}
+                    {(['title', 'excerpt', 'content'] as const).map((key) => {
+                      const original = source === post.sourceLanguage ? post.translation : undefined;
+                      const value = manual?.[key] ?? original?.[key] ?? '';
+                      return <TextField key={key} fullWidth disabled={isLoading} multiline={key !== 'title'}
+                        minRows={key === 'content' ? 4 : undefined} value={value}
+                        label={t({ title: 'translationTitle', excerpt: 'translationExcerpt', content: 'translationContent' }[key] as 'translationTitle' | 'translationExcerpt' | 'translationContent')}
+                        onChange={e => setManual({ title: original?.title ?? '', excerpt: original?.excerpt ?? '', content: original?.content ?? '', ...manual, [key]: e.target.value })} />;
+                    })}
+                  </Stack>
+                </AccordionDetails>
+              </Accordion>
+            )}
             <Box sx={{ mb: 3 }}>
               <TextField
                 fullWidth
@@ -297,7 +337,7 @@ const EditPostPage: NextPage<EditPostPageProps> = ({ post }) => {
                 variant="contained"
                 startIcon={isLoading ? <CircularProgress size={20} /> : <SaveIcon />}
                 onClick={handleSubmit}
-                disabled={isLoading || !formData.title || !formData.content}
+                disabled={isLoading || !formData.title || !formData.content || Boolean(manual && (!manual.title.trim() || !manual.content.trim()))}
                 fullWidth
               >
                 {isLoading ? t('saving') : t('editPost')}
@@ -394,6 +434,7 @@ export const getServerSideProps: GetServerSideProps<EditPostPageProps> = async (
   return {
     props: {
       post: toPublicPost(post),
+      translationStatus: postTranslationStatus(id),
     },
   };
 };

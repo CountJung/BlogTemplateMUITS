@@ -79,7 +79,7 @@ export default async function handler(
       try {
         const invalid = validatePostInput({ ...req.body, id });
         if (invalid) return res.status(400).json({ message: invalid });
-        const { title, content, tags, excerpt, attachments } = req.body;
+        const { title, content, tags, excerpt, attachments, sourceLanguage, manualTranslation } = req.body;
 
         // 유효성 검사
         if (!title || !content) {
@@ -90,6 +90,8 @@ export default async function handler(
           id,
           title,
           content,
+          ...(sourceLanguage ? { sourceLanguage } : {}),
+          ...(manualTranslation ? { manualTranslation } : {}),
           author: post.author, // 기존 작성자 유지
           authorEmail: post.authorEmail, // 기존 작성자 이메일 유지
           date: post.date, // 기존 작성일 유지
@@ -103,6 +105,13 @@ export default async function handler(
         const result = updatePost(id, postData);
 
         if (result.success) {
+          // An editor expects the original or manually corrected translation after saving.
+          // If revalidation fails, the existing time-based refresh still applies.
+          try {
+            await res.revalidate(`/blog/${encodeURIComponent(id)}`);
+          } catch {
+            console.warn('[blog-posts] Detail refresh deferred.');
+          }
           logAction({
             action: 'post.update',
             outcome: 'success',

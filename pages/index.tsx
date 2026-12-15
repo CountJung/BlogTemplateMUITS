@@ -36,7 +36,7 @@ const HomePage: NextPage<HomePageProps> = ({
   search, selectedTag: initialTag, allTags,
 }) => {
   const router = useRouter();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [searchTerm, setSearchTerm] = useState(search);
   const [selectedTag, setSelectedTag] = useState(initialTag);
   const canDeletePost = (post: PostSummary): boolean => post.canManage;
@@ -143,7 +143,7 @@ const HomePage: NextPage<HomePageProps> = ({
                       color: 'inherit'
                     }}
                   >
-                    {post.title}
+                    {post.localized?.language === language ? post.localized.title : post.title}
                   </Link>
                 </Typography>
                 
@@ -169,7 +169,7 @@ const HomePage: NextPage<HomePageProps> = ({
                 </Box>
 
                 <Typography variant="body1" color="text.secondary" sx={{ mb: 2 }}>
-                  {post.excerpt}
+                  {post.localized?.language === language ? post.localized.excerpt : post.excerpt}
                 </Typography>
 
                 {post.tags.length > 0 && (

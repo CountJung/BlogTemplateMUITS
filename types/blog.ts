@@ -1,3 +1,7 @@
+export type PostLanguage = 'ko' | 'en';
+export interface PostTranslationText { title: string; excerpt: string; content: string }
+export interface PostTranslation extends PostTranslationText { language: PostLanguage; manual: boolean }
+
 export interface FileAttachment {
   filename: string;
   originalName: string;
@@ -19,9 +23,11 @@ export interface BlogPost {
   tags: string[];
   views: number;
   attachments?: FileAttachment[];
+  sourceLanguage?: PostLanguage;
+  translation?: PostTranslation;
 }
 
-export type PostSummary = Omit<BlogPost, 'content' | 'authorEmail' | 'attachments'> & { canManage: boolean };
+export type PostSummary = Omit<BlogPost, 'content' | 'authorEmail' | 'attachments' | 'translation'> & { canManage: boolean; localized?: Pick<PostTranslation, 'title' | 'excerpt' | 'language'> };
 
 export interface PostFormData {
   id: string;
@@ -34,6 +40,8 @@ export interface PostFormData {
   tags: string[];
   views?: number; // 조회수 (수정 시 유지)
   attachments?: FileAttachment[];
+  sourceLanguage?: PostLanguage;
+  manualTranslation?: PostTranslationText;
 }
 
 export interface PostSaveResult {

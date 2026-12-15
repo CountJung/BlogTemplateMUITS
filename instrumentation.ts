@@ -5,5 +5,9 @@ export async function register() {
     
     initLogger();
     initScheduler();
+    if (process.env.BLOG_LOCAL_TRANSLATION === '1') {
+      const { initTranslationWorker } = await import('./lib/translation-worker');
+      initTranslationWorker();
+    }
   }
 }

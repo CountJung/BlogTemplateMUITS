@@ -1,0 +1,34 @@
+# Opt in alongside the existing Compose; do not replace production app mounts or .env.
+services:
+  app:
+    environment:
+      BLOG_LOCAL_TRANSLATION: "1"
+    networks:
+      - default
+      - blog_translation
+  translator:
+    image: blog-argos:1.11.0-ko-en
+    platform: linux/amd64
+    build:
+      context: ./deploy/nas/translator
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    cpus: 1.0
+    mem_limit: 2g
+    pids_limit: 64
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    networks:
+      - blog_translation
+    logging:
+      driver: json-file
+      options:
+        max-size: "2m"
+        max-file: "2"
+networks:
+  blog_translation:
+    internal: true

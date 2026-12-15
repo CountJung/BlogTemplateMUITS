@@ -2,6 +2,7 @@ import type { BlogPost, PostSummary } from '../types/blog';
 import { getPostSearchEntries } from './posts';
 import { getUserPermissions } from './admin';
 import { isSafeUploadPath } from './validation';
+import { isPostLanguage, publishedTranslation } from './translation-state';
 
 export function canManagePost(post: Pick<BlogPost, 'authorEmail'>, email?: string | null): boolean {
   if (!email) return false;
@@ -9,9 +10,9 @@ export function canManagePost(post: Pick<BlogPost, 'authorEmail'>, email?: strin
   return permissions.canDelete || (permissions.canWrite && post.authorEmail === email);
 }
 
-export function toPostSummary(post: Omit<BlogPost, 'content' | 'attachments'>, email?: string | null): PostSummary {
+export function toPostSummary(post: Omit<BlogPost, 'content' | 'attachments' | 'translation'> & { localized?: PostSummary['localized'] }, email?: string | null): PostSummary {
   return { id: post.id, title: post.title, author: post.author, date: post.date,
-    excerpt: post.excerpt, tags: post.tags, views: post.views, canManage: canManagePost(post, email) };
+    excerpt: post.excerpt, ...(isPostLanguage(post.sourceLanguage) ? { sourceLanguage: post.sourceLanguage } : {}), ...(post.localized ? { localized: post.localized } : {}), tags: post.tags, views: post.views, canManage: canManagePost(post, email) };
 }
 
 export function toPublicPost(post: BlogPost): BlogPost {
@@ -24,7 +25,8 @@ export function toPublicPost(post: BlogPost): BlogPost {
       url: `/api/files/${relative}`, downloadUrl: `/api/files/${relative}?download=true` }];
   });
   const { canManage, ...summary } = toPostSummary(post);
-  return { ...summary, content: post.content, attachments };
+  const translation = publishedTranslation(post);
+  return { ...summary, content: post.content, attachments, ...(translation ? { translation } : {}) };
 }
 
 export function getPublicPostPage(query: { page?: unknown; q?: unknown; tag?: unknown }, email?: string | null) {

@@ -2,6 +2,18 @@ import { Translations } from '../types/language';
 
 export const ko: Translations = {
   common: {
+    originalLanguage: '원문 언어',
+    automaticLanguage: '자동 추천',
+    editTranslation: '번역판 직접 편집',
+    translationTitle: '번역 제목',
+    translationContent: '번역 본문',
+    translationExcerpt: '번역 요약',
+    machineTranslated: '기계 번역',
+    translationPending: '번역 대기 중입니다. 원문은 이미 게시되었습니다.',
+    translationFailed: '자동 번역을 완료하지 못했습니다. 아래에서 직접 번역을 저장할 수 있습니다.',
+    translationDisabled: '이 서버에서 자동 번역이 꺼져 있습니다.',
+    translationLimit: '4만 자를 넘는 글은 자동 번역하지 않습니다.',
+    showingOriginal: '이 언어의 번역이 아직 없어 원문을 표시합니다.',
     home: '홈',
     login: '로그인',
     logout: '로그아웃',

@@ -1,9 +1,11 @@
 import fs from 'fs';
+import { createHash } from 'node:crypto';
 import path from 'path';
 import matter from 'gray-matter';
 import { atomicWriteText, withStoreLock } from './storage';
 import { isValidPostId, validatePostInput } from './validation';
-import { BlogPost, PostFormData, PostSaveResult } from '../types/blog';
+import { BlogPost, PostFormData, PostSaveResult, PostTranslationText } from '../types/blog';
+import { isPostLanguage, oppositeLanguage, publishedTranslation, validTranslationText } from './translation-state';
 
 const postsDirectory = path.join(process.cwd(), 'content', 'posts');
 
@@ -14,8 +16,28 @@ function getDateBasedPath(date: string): string {
 }
 
 type PostFile = { fullPath: string; signature: string };
-type PostMeta = Omit<BlogPost, 'content' | 'attachments'>;
-type SearchEntry = PostMeta & { terms: string[] };
+type TranslationFields = { translationKey?: string; translationFailure?: { key: string; attempts: number; retryAt: number } };
+type StoredPost = BlogPost & TranslationFields;
+type PostMeta = Omit<BlogPost, 'content' | 'attachments' | 'translation'>;
+type SearchEntry = PostMeta & {
+  terms: string[];
+  localized?: { title: string; excerpt: string; language: 'en' | 'ko' };
+  translateAfter?: number;
+};
+function revision(post: Pick<BlogPost, 'sourceLanguage' | 'title' | 'excerpt' | 'content'>): string {
+  return createHash('sha256').update(JSON.stringify([post.sourceLanguage, post.title, post.excerpt, post.content.trim()])).digest('hex');
+}
+function nextTranslation(post: StoredPost): number | undefined {
+  if (!isPostLanguage(post.sourceLanguage) || post.content.length > 40000) return;
+  const key = revision(post);
+  const tr = publishedTranslation(post);
+  if (tr && (tr.manual || post.translationKey === key)) return;
+  if (post.translationFailure?.key === key) {
+    if (post.translationFailure.attempts >= 3) return;
+    return post.translationFailure.retryAt;
+  }
+  return 0;
+}
 
 let paths = new Map<string, PostFile>();
 let searchIndex = new Map<string, { signature: string; entry: SearchEntry }>();
@@ -73,7 +95,7 @@ function findPostPath(id: string): string | null {
   return paths.get(id)?.fullPath ?? null;
 }
 
-function readPost(fullPath: string, fallbackDate = new Date().toISOString().slice(0, 10)): BlogPost {
+function readPost(fullPath: string, fallbackDate = new Date().toISOString().slice(0, 10)): StoredPost {
   const raw = fs.readFileSync(/* turbopackIgnore: true */ fullPath, 'utf8');
   // Disable gray-matter's global cache of mutable front matter and old revisions.
   const { data, content } = matter(raw, {});
@@ -106,13 +128,16 @@ export function getPostSearchEntries(): SearchEntry[] {
   const entries = scanPosts().map(({ fullPath, signature }) => {
     let item = searchIndex.get(fullPath);
     if (item?.signature !== signature) {
-      const { id, title, author, authorEmail, date, tags, views, excerpt, content } = readPost(fullPath, '');
-      const terms = [title, author, content].map(value => String(value).toLocaleLowerCase());
-      item = { signature, entry: { id, title, author, authorEmail, date, tags, views, excerpt, terms } };
+      const post = readPost(fullPath, '');
+      const { id, title, author, authorEmail, date, tags, views, excerpt, content, sourceLanguage } = post;
+      const tr = publishedTranslation(post);
+      const terms = [title, author, content, tr?.title, tr?.content].filter(Boolean).map(value => String(value).toLocaleLowerCase());
+      const localized = tr && { title: tr.title, excerpt: tr.excerpt, language: tr.language };
+      item = { signature, entry: { id, title, author, authorEmail, date, tags, views, excerpt, sourceLanguage, localized, terms, translateAfter: nextTranslation(post) } };
     }
     next.set(fullPath, item);
     const { entry } = item;
-    return { ...entry, date: entry.date || today, tags: [...entry.tags], terms: [...entry.terms] };
+    return { ...entry, date: entry.date || today, tags: [...entry.tags], terms: [...entry.terms], localized: entry.localized && { ...entry.localized } };
   });
   searchIndex = next;
   return entries.sort(newestFirst);
@@ -212,7 +237,8 @@ export function savePost(postData: PostFormData): PostSaveResult {
     return withStoreLock(() => {
       const invalid = validatePostInput(postData);
       if (invalid) return { success: false, error: invalid };
-      const { id, content, date, ...frontmatter } = postData;
+      const { id, content, date, manualTranslation, sourceLanguage, ...frontmatter } = postData;
+      if (manualTranslation) return { success: false, error: 'Save the original before editing its translation' };
       if (findPostPath(id)) return { success: false, error: 'Post already exists' };
     
       // 날짜가 없으면 현재 날짜 사용
@@ -226,7 +252,7 @@ export function savePost(postData: PostFormData): PostSaveResult {
       if (inspect(fullPath)) return { success: false, error: 'Post already exists' };
     
       // Front matter와 content를 결합 (date 포함)
-      const fileContent = matter.stringify(content, { ...frontmatter, date: postDate }, {});
+      const fileContent = matter.stringify(content, { ...frontmatter, date: postDate, ...(sourceLanguage ? { sourceLanguage } : {}) }, {});
     
       writePost(fullPath, fileContent);
     
@@ -251,14 +277,24 @@ export function updatePost(id: string, postData: PostFormData): PostSaveResult {
         return { success: false, error: 'Post not found' };
       }
 
-      const current = getPostById(id);
-      if (!current || current.authorEmail !== postData.authorEmail) return { success: false, error: 'Post owner changed' };
-      const { content, ...frontmatter } = postData;
-      Object.assign(frontmatter, { id, author: current.author, ...(current.authorEmail ? { authorEmail: current.authorEmail } : {}), date: current.date, views: current.views });
-    
-      // Front matter와 content를 결합
-      const fileContent = matter.stringify(content, frontmatter, {});
-    
+      const current = readPost(fullPath);
+      if (current.authorEmail !== postData.authorEmail) return { success: false, error: 'Post owner changed' };
+      const { content, manualTranslation, sourceLanguage: selectedLanguage, ...frontmatter } = postData;
+      const sourceLanguage = selectedLanguage ?? current.sourceLanguage;
+      const tr = publishedTranslation(current);
+      if (tr?.manual && sourceLanguage !== current.sourceLanguage) return { success: false, error: 'Cannot change the source language of a manually translated post' };
+      if (manualTranslation && !isPostLanguage(sourceLanguage)) return { success: false, error: 'Select the source language first' };
+      const sameLanguage = sourceLanguage === current.sourceLanguage;
+      const sameRevision = revision({ ...postData, sourceLanguage }) === revision(current);
+      const fileContent = matter.stringify(content, {
+        ...frontmatter, id, author: current.author, ...(current.authorEmail ? { authorEmail: current.authorEmail } : {}),
+        date: current.date, views: current.views,
+        ...(sourceLanguage ? { sourceLanguage } : {}),
+        ...(manualTranslation && sourceLanguage ? { translation: { ...manualTranslation, language: oppositeLanguage(sourceLanguage), manual: true } } :
+          sameLanguage && tr && (tr.manual || sameRevision) ? { translation: tr, ...(current.translationKey ? { translationKey: current.translationKey } : {}) } : {}),
+        ...(sameRevision && current.translationFailure && !manualTranslation ? { translationFailure: current.translationFailure } : {}),
+      }, {});
+
       writePost(fullPath, fileContent);
     
       return { success: true, id };
@@ -267,6 +303,48 @@ export function updatePost(id: string, postData: PostFormData): PostSaveResult {
     console.error('Error updating post:', error);
     return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
   }
+}
+
+export function getPendingPostTranslation(now = Date.now()) {
+  const candidate = getPostSearchEntries().reverse().find(p => p.translateAfter !== undefined && p.translateAfter <= now);
+  if (!candidate) return null;
+  const fullPath = findPostPath(candidate.id);
+  if (!fullPath) return null;
+  const post = readPost(fullPath);
+  const next = nextTranslation(post);
+  if (!isPostLanguage(post.sourceLanguage) || next === undefined || next > now) return null;
+  return { id: candidate.id, key: revision(post), locale: post.sourceLanguage, title: post.title, excerpt: post.excerpt, content: post.content };
+}
+
+export function postTranslationStatus(id: string): 'pending' | 'failed' | 'disabled' | 'limit' | null {
+  const fullPath = findPostPath(id);
+  if (!fullPath) return null;
+  const post = readPost(fullPath);
+  if (!isPostLanguage(post.sourceLanguage) || publishedTranslation(post)) return null;
+  if (process.env.BLOG_LOCAL_TRANSLATION !== '1') return 'disabled';
+  if (post.content.length > 40000) return 'limit';
+  return nextTranslation(post) === undefined ? 'failed' : 'pending';
+}
+
+// Use the existing store lock so translation can never race an author edit, deletion or view write.
+export function finishPostTranslation(id: string, key: string, result: PostTranslationText | null, now = Date.now()) {
+  return withStoreLock(() => {
+    const fullPath = findPostPath(id);
+    if (!fullPath) return false;
+    const post = readPost(fullPath);
+    if (!isPostLanguage(post.sourceLanguage) || revision(post) !== key || nextTranslation(post) === undefined) return false;
+    const { data, content } = matter(fs.readFileSync(/* turbopackIgnore: true */ fullPath, 'utf8'), {});
+    if (result && validTranslationText(result)) {
+      data.translation = { ...result, language: oppositeLanguage(post.sourceLanguage), manual: false };
+      data.translationKey = key;
+      delete data.translationFailure;
+    } else {
+      const attempts = (post.translationFailure?.key === key ? post.translationFailure.attempts : 0) + 1;
+      data.translationFailure = { key, attempts, retryAt: now + 60_000 * 2 ** (attempts - 1) };
+    }
+    writePost(fullPath, matter.stringify(content, data, {}));
+    return true;
+  });
 }
 
 // 게시글 삭제

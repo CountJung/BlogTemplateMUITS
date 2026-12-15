@@ -1,0 +1,103 @@
+const { test, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+require('./helpers/register-tsx.cjs');
+
+const original = process.cwd();
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'blog-translation-'));
+process.chdir(scratch);
+const { getPostById, savePost, updatePost, deletePost, getPendingPostTranslation, finishPostTranslation, incrementViews } = require('../lib/posts.ts');
+const { getPublicPostPage, toPublicPost } = require('../lib/public-posts.ts');
+const { processPendingTranslation, translatePostText } = require('../lib/translation-worker.ts');
+const { suggestPostLanguage } = require('../lib/translation-state.ts');
+
+const make = (id, sourceLanguage) => ({ id, sourceLanguage, author: 'Writer', authorEmail: 'w@example.test', title: '제목',
+  date: '2026-12-15', tags: ['NAS'], excerpt: '요약', content: '한글 본문' });
+after(() => { process.chdir(original); fs.rmSync(scratch, { recursive: true, force: true }); });
+
+test('language recommendation ignores a large fenced example and defaults when ambiguous', () => {
+  assert.equal(suggestPostLanguage('나스 배포', '\x60\x60\x60sh\n'+ 'AppLongName '.repeat(100) +'\n\x60\x60\x60', 'en'), 'ko');
+  assert.equal(suggestPostLanguage('Deploying a blog', 'Verify the container', 'ko'), 'en');
+  assert.equal(suggestPostLanguage('42', '', 'ko'), 'ko');
+});
+
+test('both source languages queue once; no legacy backfill; search projects English title without duplicate post', async () => {
+  assert.ok(savePost(make('legacy-0')).success);
+  assert.equal(getPendingPostTranslation(), null);
+  const dirs = [];
+  for (const [id, locale] of [['new-1','ko'],['new-2','en']]) {
+    assert.ok(savePost(make(id, locale)).success);
+    assert.equal(getPostById(id).translation, undefined);
+    assert.equal(await processPendingTranslation(async (source, fields) => {
+      dirs.push(source);
+      return fields.map((_, i) => source === 'ko' ? 'Translated field ' + i : '번역 필드 ' + i);
+    }), 'translated');
+    const post = getPostById(id);
+    assert.equal(post.translation.language, locale === 'ko' ? 'en' : 'ko');
+    assert.equal(post.translation.manual, false);
+    assert.equal(post.authorEmail, 'w@example.test');
+    assert.equal('authorEmail' in toPublicPost(post), false);
+  }
+  assert.deepEqual(dirs, ['ko', 'en']);
+  const matches = getPublicPostPage({ q: 'translated field 0' }).posts;
+  assert.deepEqual(matches.map(p => p.id), ['new-1']);
+  assert.deepEqual(matches[0].localized, { language: 'en', title: 'Translated field 0', excerpt: 'Translated field 1' });
+  assert.equal(await processPendingTranslation(() => assert.fail('already translated')), 'idle');
+});
+
+test('literal Markdown and Mermaid are preserved, while text and table labels translate', async () => {
+  const cmd = '\x60docker compose up -d\x60';
+  const mermaid = '\x60\x60\x60mermaid\nflowchart LR\nA[배포] --> B[확인]\n\x60\x60\x60';
+  const content = '## 설정\n\n명령: ' + cmd + '\n\n[링크](https://example.test/a?q=b)\n\n| 이름 | 값 |\n|---|---|\n| 주소 | 그대로 |\n\n'+mermaid;
+  const p = await translatePostText('ko', { title: '제목', excerpt: '요약', content }, async fields => {
+    for (const f of fields) assert.doesNotMatch(f, /docker|flowchart|example\.test/);
+    return fields.map(() => 'English [safe]');
+  });
+  assert.ok(p.content.includes(cmd));
+  assert.ok(p.content.includes(mermaid));
+  assert.ok(p.content.includes('(https://example.test/a?q=b)'));
+  assert.match(p.content, /^## English/);
+  assert.ok(p.content.includes('English \\[safe\\]'));
+  assert.ok(p.content.includes('|---|---|'));
+});
+
+test('stale jobs cannot overwrite newer originals, manual public translations, or deleted posts', () => {
+  const id = 'concurrent-3';
+  const originalPost = make(id, 'ko');
+  assert.ok(savePost(originalPost).success);
+  const old = getPendingPostTranslation();
+  assert.ok(updatePost(id, { ...originalPost, content: '새 원문' }).success);
+  const product = { title: 'New translation', excerpt: '', content: 'New content' };
+  assert.equal(finishPostTranslation(id, old.key, product), false);
+  const job = getPendingPostTranslation();
+  assert.ok(incrementViews(id).success);
+  assert.ok(finishPostTranslation(id, job.key, product));
+  assert.equal(getPostById(id).views, 1);
+  assert.ok(updatePost(id, { ...originalPost, content: '직접 고친 번역과 원문', manualTranslation: product }).success);
+  assert.ok(updatePost(id, { ...originalPost, content: '원문만 수정' }).success);
+  assert.equal(getPostById(id).translation.manual, true);
+  assert.equal(getPostById(id).translation.content, product.content);
+  assert.equal(getPendingPostTranslation(), null);
+  assert.ok(deletePost(id).success);
+  assert.equal(finishPostTranslation(id, job.key, product), false);
+});
+
+test('bounded retries give up on one revision and resume on an edited source', () => {
+  const id = 'retry-4';
+  const post = make(id, 'ko');
+  assert.ok(savePost(post).success);
+  let now = Date.now();
+  for (const backoff of [60_000, 120_000, 240_000]) {
+    const pending = getPendingPostTranslation(now);
+    assert.equal(pending.id, id);
+    assert.ok(finishPostTranslation(id, pending.key, null, now));
+    assert.equal(getPendingPostTranslation(now), null);
+    now += backoff;
+  }
+  assert.equal(getPendingPostTranslation(now), null);
+  assert.ok(updatePost(id, { ...post, title: '다시 번역' }).success);
+  assert.equal(getPendingPostTranslation().id, id);
+  deletePost(id);
+});

@@ -2,6 +2,18 @@ import { Translations } from '../types/language';
 
 export const en: Translations = {
   common: {
+    originalLanguage: 'Original language',
+    automaticLanguage: 'Auto-detect',
+    editTranslation: 'Edit translation',
+    translationTitle: 'Translated title',
+    translationContent: 'Translated content',
+    translationExcerpt: 'Translated summary',
+    machineTranslated: 'Machine translation',
+    translationPending: 'Translation is pending. The original is already published.',
+    translationFailed: 'Automatic translation did not finish. You can save a translation below.',
+    translationDisabled: 'Automatic translation is disabled on this server.',
+    translationLimit: 'Posts over 40,000 characters are not translated automatically.',
+    showingOriginal: 'This translation is not available yet. Showing the original.',
     home: 'Home',
     login: 'Login',
     logout: 'Logout',

@@ -62,6 +62,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse<
       const postData: PostFormData = {
         id: body.id, title: body.title, content: body.content,
         date: body.date, tags: body.tags || [],
+        ...(body.sourceLanguage ? { sourceLanguage: body.sourceLanguage } : {}),
         excerpt: body.excerpt || body.content.substring(0, 200) + '...',
         attachments: body.attachments || [], views: 0,
         author: session.user.name || '익명', authorEmail: session.user.email,

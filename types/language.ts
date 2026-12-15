@@ -2,6 +2,19 @@ export type Language = 'ko' | 'en';
 
 export interface Translations {
   common: {
+    originalLanguage: string;
+    automaticLanguage: string;
+    editTranslation: string;
+    translationTitle: string;
+    translationContent: string;
+    translationExcerpt: string;
+    machineTranslated: string;
+    translationPending: string;
+    translationFailed: string;
+    translationDisabled: string;
+    translationLimit: string;
+    showingOriginal: string;
+
     home: string;
     login: string;
     logout: string;

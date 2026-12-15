@@ -40,6 +40,7 @@ import 'highlight.js/styles/github-dark.css';
 
 const BlogPostPage: NextPage<BlogDetailPageProps> = ({ post }) => {
   const { t, language } = useLanguage();
+  const localized = post.translation?.language === language ? post.translation : undefined;
   const router = useRouter();
   const { data: session } = useSession();
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -208,9 +209,12 @@ const BlogPostPage: NextPage<BlogDetailPageProps> = ({ post }) => {
       
       <Paper sx={{ p: 4 }}>
         <Typography variant="h3" component="h1" gutterBottom>
-          {post.title}
+          {localized?.title ?? post.title}
         </Typography>
         
+        {localized?.manual === false && <Chip size="small" variant="outlined" label={t('machineTranslated')} sx={{ mb: 2 }} />}
+        {!localized && post.sourceLanguage && post.sourceLanguage !== language &&
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>{t('showingOriginal')}</Typography>}
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mb: 3 }}>
           {post.tags.map((tag: string) => (
             <Chip
@@ -321,7 +325,7 @@ const BlogPostPage: NextPage<BlogDetailPageProps> = ({ post }) => {
           }}
         >
           <BlogMarkdown>
-            {post.content}
+            {localized?.content ?? post.content}
           </BlogMarkdown>
         </Box>
 
