@@ -52,6 +52,8 @@ export async function translatePostText(locale: PostLanguage, post: PostTranslat
   return result;
 }
 
+export class TranslationUnavailable extends Error {}
+
 type BatchTranslator = (locale: PostLanguage, text: string[]) => Promise<string[]>;
 
 export async function processPendingTranslation(translate: BatchTranslator) {
@@ -60,7 +62,8 @@ export async function processPendingTranslation(translate: BatchTranslator) {
   let result = null;
   try {
     result = await translatePostText(post.locale, post, text => translate(post.locale, text));
-  } catch {
+  } catch (error) {
+    if (error instanceof TranslationUnavailable) return 'deferred';
     // No post content or upstream response in logs.
     console.warn('[blog-translation] Job failed; see translation status in the editor.');
   }
@@ -77,11 +80,18 @@ export function initTranslationWorker() {
     active = true;
     try {
       await processPendingTranslation(async (source, text) => {
-        const response = await fetch('http://translator:5000/translate', {
-          method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ source, text }), signal: AbortSignal.timeout(180_000),
-        });
-        if (!response.ok) throw Error('translation_service_unavailable');
+        let response: Response;
+        try {
+          response = await fetch('http://translator:5000/translate', {
+            method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ source, text }), signal: AbortSignal.timeout(180_000),
+          });
+        } catch {
+          // DNS/startup/connection failures do not make a post revision invalid.
+          throw new TranslationUnavailable('translation_transport_unavailable');
+        }
+        if ([502, 504].includes(response.status)) throw new TranslationUnavailable('translation_gateway_unavailable');
+        if (!response.ok) throw Error('translation_service_rejected_batch');
         return await response.json();
       });
     } catch {

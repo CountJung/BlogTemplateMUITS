@@ -10,7 +10,7 @@ const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'blog-translation-'));
 process.chdir(scratch);
 const { getPostById, savePost, updatePost, deletePost, getPendingPostTranslation, finishPostTranslation, incrementViews } = require('../lib/posts.ts');
 const { getPublicPostPage, toPublicPost } = require('../lib/public-posts.ts');
-const { processPendingTranslation, translatePostText } = require('../lib/translation-worker.ts');
+const { processPendingTranslation, translatePostText, TranslationUnavailable } = require('../lib/translation-worker.ts');
 const { suggestPostLanguage } = require('../lib/translation-state.ts');
 
 const make = (id, sourceLanguage) => ({ id, sourceLanguage, author: 'Writer', authorEmail: 'w@example.test', title: '제목',
@@ -100,4 +100,21 @@ test('bounded retries give up on one revision and resume on an edited source', (
   assert.ok(updatePost(id, { ...post, title: '다시 번역' }).success);
   assert.equal(getPendingPostTranslation().id, id);
   deletePost(id);
+});
+
+test('translator startup failures leave the exact revision queued until service recovery', async () => {
+  const id = 'transport-5';
+  try {
+    assert.ok(savePost(make(id, 'ko')).success);
+    const revision = getPendingPostTranslation().key;
+    for (let i = 0; i < 4; i++) {
+      const result = await processPendingTranslation(async () => { throw new TranslationUnavailable(); });
+      assert.equal(result, 'deferred');
+      assert.equal(getPendingPostTranslation().key, revision);
+    }
+    assert.equal(await processPendingTranslation(async (_locale, items) => items.map(() => 'Recovered')), 'translated');
+    assert.equal(getPostById(id).translation.title, 'Recovered');
+  } finally {
+    deletePost(id);
+  }
 });
