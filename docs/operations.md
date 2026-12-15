@@ -242,7 +242,7 @@ Synology DS218+의 새 검증 프로젝트는 `blog-dsm`을 사용한다. 기존
    소스 전개와 2단계 빌드를 함께 수행한다. 기존 대상 폴더에는 쓰지 않는다.
    전체 프로젝트를 복사하지 말고 추적 소스만 보낸다. `node_modules`, 빌드 결과, 운영 데이터·비밀값은 보내지 않는다.
 2. 그 폴더에서 `sudo sh deploy/nas/prepare-dsm.sh`를 실행한다(Docker 권한이 있으면 sudo 생략).
-   루트 `docker-compose.yml`과 검증 모드의 `blog.runtime.env`를 최초 한 번 준비하고,
+   루트 `docker-compose.yml`과 검증 모드의 `.env`를 최초 한 번 준비하고,
    Compose 검증 및 잠금 버전 Linux 이미지 빌드를 수행한다. 기존 설정 파일을 덮어쓰지 않는다.
 3. DSM **Container Manager → 프로젝트 → 생성**에서 이름 `blog-dsm`, 방금 준비한 폴더,
    **기존 docker-compose.yml 사용**을 선택한다. Web Station은 선택하지 않고 프로젝트를 시작한다.
@@ -257,6 +257,14 @@ CSP 보고 전용 모드는 빌드 설정이므로 필요하면 별도 검증 �
 `data`, `content/posts`, `logs`, 읽기 전용 `public/uploads`는 별도 프로젝트 볼륨이다.
 새 볼륨에는 기존 글·데이터가 없다. 언어 저장은 `data/ui-language`에 기록하고
 기존 설치는 최초 조회 시 이전 `.env` 언어값을 읽는다. 새 설정은 `.env`를 수정하지 않는다. 검증 모드의 서명 키는 실행마다 임시 생성하며 운영 자격증명은 받지 않는다.
+
+NAS 앱 설정의 정본은 프로젝트 폴더의 `.env` 한 개다. Compose의 서비스 `env_file`이 이를 읽는다.
+`.env.example`은 개발용 예시이며, 실제 운영 값은 Git·이미지·공개 폴더에 넣지 않는다.
+구형 `blog.runtime.env`가 있는 프로젝트는 새 설치 스크립트로 덮지 않는다. 기존 Compose/설정을 보호한 뒤
+`env_file`을 바꾸고 앱만 재생성한다. 운영은 `BLOG_DSM_PREVIEW=0`, 공개 HTTPS `NEXTAUTH_URL`,
+기존 Google 웹 클라이언트와 관리자 설정, 예제가 아닌 세션 서명 키를 사용한다.
+Google 콜백은 같은 HTTPS 주소의 `/api/auth/callback/google`과 일치해야 한다. NAS 설정 이후
+공개 홈, Google 제공자 콜백 주소 및 실제 로그인은 각각 확인한다.
 
 운영 전환은 [OPS-002](PENDING.md#ops-002)에서 관리한다. 원본 백업과 격리 복원 검증,
 새 저장소 UID 1000을 기준으로 한 읽기·쓰기 확인, HTTPS와 OAuth 확인 뒤 프록시를 별도로 전환한다.

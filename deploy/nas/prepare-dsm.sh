@@ -17,17 +17,19 @@ elif docker-compose version >/dev/null 2>&1; then
 else
   die 'Docker Compose is unavailable; check Container Manager installation.'
 fi
+[ ! -L .env ] || die 'Refusing a symlink .env.'
+if [ ! -e .env ]; then
+  [ ! -e blog.runtime.env ] && [ ! -L blog.runtime.env ] ||
+    die 'A legacy blog.runtime.env exists. Migrate explicitly; no credential file was changed.'
+  (umask 077; set -C; printf '%s\n' '# Isolated verification only; no production credentials.' 'BLOG_DSM_PREVIEW=1' > .env)
+fi
+[ -f .env ] || die 'Expected a regular .env.'
 if [ -L docker-compose.yml ]; then die 'Refusing a symlink docker-compose.yml.'; fi
 if [ -e docker-compose.yml ]; then
   cmp -s deploy/nas/docker-compose.yml docker-compose.yml || die 'Existing YAML differs. It was not overwritten.'
 else
   (set -C; cat deploy/nas/docker-compose.yml > docker-compose.yml)
 fi
-if [ -L blog.runtime.env ]; then die 'Refusing a symlink blog.runtime.env.'; fi
-if [ ! -e blog.runtime.env ]; then
-  (umask 077; set -C; printf '%s\n' '# Isolated verification; do not add production credentials in preview.' 'BLOG_DSM_PREVIEW=1' > blog.runtime.env)
-fi
-[ -f blog.runtime.env ] || die 'Expected a regular blog.runtime.env.'
 # Quiet config validation never prints environment values.
 compose -p blog-dsm -f docker-compose.yml config --quiet
 printf '%s\n' 'Blog DSM: building Linux image. Existing containers and volumes are not changed.'
