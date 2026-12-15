@@ -5,7 +5,7 @@ set -eu
 [ "$(id -u)" = 0 ] || { echo 'Run with sudo in the NAS terminal.' >&2; exit 1; }
 here=$(CDPATH='' cd "$(dirname "$0")" && pwd -P)
 docker=/usr/local/bin/docker
-image=blog-argos:1.11.0-ko-en
+image=blog-argos:1.11.0-ko-en-offline1
 cpu=${BLOG_ARGOS_CPUSET:-1}
 case "$cpu" in ''|*[!0-9]*) echo 'BLOG_ARGOS_CPUSET must be one CPU index.' >&2; exit 1;; esac
 case "${1:-}" in

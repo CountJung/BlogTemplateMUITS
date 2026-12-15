@@ -6,6 +6,21 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from argostranslate import translate
 
 TO = {"ko": "en", "en": "ko"}
+SENTENCE_BREAK = re.compile(r"(?<=[.!?。！？])\s+")
+
+
+class OfflineSentenceSplitter:
+    def __init__(self, _package):
+        pass
+
+    def split_sentences(self, text):
+        return [sentence for sentence in SENTENCE_BREAK.split(text.strip()) if sentence]
+
+
+# Argos 1.11.0 uses this hook for sentence boundaries. Its default Stanza
+# backend refreshes resources and ships with legacy, incompatible model data.
+# Split bounded snippets locally; decoding is still Argos/CTranslate2.
+translate.StanzaSentencizer = OfflineSentenceSplitter
 
 
 def translate_item(engine, text):
