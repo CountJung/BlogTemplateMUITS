@@ -53,3 +53,6 @@ yarn-error.log*
 # Synology project materialized by deploy/nas/prepare-dsm.sh
 /docker-compose.yml
 /blog.runtime.env
+
+# Pinned Argos model binaries staged on the build host
+/deploy/nas/translator/models/

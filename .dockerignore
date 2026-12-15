@@ -22,3 +22,6 @@ tests
 *.zip
 *.tar
 *.tar.gz
+
+# Translation models belong solely to the translator build context.
+deploy/nas/translator/models

@@ -6,6 +6,10 @@ set -eu
 here=$(CDPATH='' cd "$(dirname "$0")" && pwd -P)
 docker=/usr/local/bin/docker
 image=blog-argos:1.11.0-ko-en
+for pair in ko_en en_ko; do
+  model="$here/translator/models/$pair.argosmodel"
+  [ -f "$model" ] && [ ! -L "$model" ] || { echo "Missing local Argos model: $pair.argosmodel" >&2; exit 1; }
+done
 "$docker" build -t "$image" "$here/translator"
 "$docker" run --rm -i --network none --cpus=1 --memory=2g --pids-limit 64 \
   --read-only --tmpfs /tmp:size=128m,mode=1777 --cap-drop=ALL --security-opt no-new-privileges \

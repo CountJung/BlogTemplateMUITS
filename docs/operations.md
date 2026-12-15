@@ -310,7 +310,9 @@ GitHub `main`에 푸시할 수 있다. 성공 여부와 커밋·원격 상태는
 - 기본값은 비활성이다. DSM 프로젝트에 `deploy/nas/compose.translation.yaml`을 추가 Compose로 사용하면
   앱에는 `BLOG_LOCAL_TRANSLATION=1`이 전달되고 비공개 네트워크에 Argos 서비스가 연결된다. 새 프로젝트를 만들 필요는 없다.
   번역 워커는 포트 공개, 운영 .env, 게시글·DB 볼륨, Docker 소켓이 없으며 1 CPU·메모리 2GiB로 제한한다.
-  모델 두 개는 해시를 확인해서 이미지 레이어에 넣고 같은 번역 이미지가 재시작될 때는 내려받지 않는다.
+  공식 모델 두 개를 정본의 `deploy/nas/translator/models/{ko_en,en_ko}.argosmodel`에 한 번만 준비한다.
+  NAS Docker 빌드는 모델 호스트에 접속하지 않고 두 파일의 SHA-256을 확인해 압축을 풀고 런타임 이미지에 담는다.
+  입력 아카이브는 Git 및 블로그 앱의 빌드 컨텍스트에서 제외한다.
 - 운영 기존 프로젝트는 먼저 정확한 프로젝트 이름·기존 Compose·포트·마운트를 확인한다. 기존 설정을 저장한 뒤
   **실제 운영 Compose와 번역 설정을 합친 최종 구성**을 DSM에 반영해야 한다. 예제 Compose로 운영 설정을 덮어쓰지 않는다.
   단일 Compose를 전제로 만든 기존 NAS 배포 런처에 파일 두 개를 그대로 물리지 않는다.
