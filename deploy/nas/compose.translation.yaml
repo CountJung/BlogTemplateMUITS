@@ -16,9 +16,9 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=128m,mode=1777
-    cpus: 1.0
+    # DSM may mount cpuset without supporting CFS CPU time quotas.
+    cpuset: "${BLOG_ARGOS_CPUSET:-1}"
     mem_limit: 2g
-    pids_limit: 64
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
