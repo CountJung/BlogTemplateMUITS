@@ -1,3 +1,4 @@
+import BlogMarkdown from '../../../components/BlogMarkdown';
 import { canManagePost, toPublicPost } from '../../../lib/public-posts';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '../../api/auth/[...nextauth]';
@@ -22,9 +23,6 @@ import {
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import rehypeHighlight from 'rehype-highlight';
 import { getPostById } from '../../../lib/posts';
 import { BlogPost, FileAttachment } from '../../../types/blog';
 import FileUploader from '../../../components/FileUploader';
@@ -365,12 +363,9 @@ const EditPostPage: NextPage<EditPostPageProps> = ({ post }) => {
                   },
                 }}
               >
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm]}
-                  rehypePlugins={[rehypeHighlight]}
-                >
+                <BlogMarkdown>
                   {formData.content || `*${t('contentPlaceholder')}*`}
-                </ReactMarkdown>
+                </BlogMarkdown>
               </Box>
             </Paper>
         )}

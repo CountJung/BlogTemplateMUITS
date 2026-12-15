@@ -1,3 +1,4 @@
+import BlogMarkdown from '../../components/BlogMarkdown';
 import React, { useState } from 'react';
 import type { NextPage } from 'next';
 import {
@@ -18,9 +19,6 @@ import {
 } from '@mui/icons-material';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/router';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import rehypeHighlight from 'rehype-highlight';
 import { CreatePostPageState, FileAttachment } from '../../types/blog';
 import FileUploader from '../../components/FileUploader';
 import { useLanguage } from '../../contexts/LanguageContext';
@@ -330,12 +328,9 @@ const CreatePostPage: NextPage = () => {
                   },
                 }}
               >
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm]}
-                  rehypePlugins={[rehypeHighlight]}
-                >
+                <BlogMarkdown>
                   {formData.content || `*${t('contentPlaceholder')}*`}
-                </ReactMarkdown>
+                </BlogMarkdown>
               </Box>
             </Paper>
           </Box>

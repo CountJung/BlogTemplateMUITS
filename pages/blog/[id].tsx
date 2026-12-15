@@ -1,3 +1,4 @@
+import BlogMarkdown from '../../components/BlogMarkdown';
 import { toPublicPost } from '../../lib/public-posts';
 import React, { useState, useEffect } from 'react';
 import type { NextPage, GetStaticPaths, GetStaticProps } from 'next';
@@ -30,9 +31,6 @@ import { Button } from '@mui/material';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { useSession } from 'next-auth/react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import rehypeHighlight from 'rehype-highlight';
 import { getPostById } from '../../lib/posts';
 import { BlogDetailPageProps } from '../../types/blog';
 import Comments from '../../components/Comments';
@@ -322,12 +320,9 @@ const BlogPostPage: NextPage<BlogDetailPageProps> = ({ post }) => {
             },
           }}
         >
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm]}
-            rehypePlugins={[rehypeHighlight]}
-          >
+          <BlogMarkdown>
             {post.content}
-          </ReactMarkdown>
+          </BlogMarkdown>
         </Box>
 
         {/* 첨부파일 섹션 */}

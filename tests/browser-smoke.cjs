@@ -39,7 +39,21 @@ module.exports = async function browserSmoke(origin, runtime, writer) {
     const url = origin + '/blog/synthetic-0';
     const title = 'Browser edited post';
     const caption = 'Browser Markdown roundtrip';
-    const body = '**' + caption + '**\n\n![Local fixture](/optimizer-fixture.png)';
+    const diagram = ['```mermaid', 'flowchart LR', '  A[준비] --> B[검증]', '```'].join('\n');
+    const invalid = ['```mermaid', 'flowchart LR', 'A[', '```'].join('\n');
+    const blocked = ['```mermaid', 'flowchart LR', '%%{init: {"securityLevel": "loose"}}%%', 'A --> B', '```'].join('\n');
+    const body = '**' + caption + '**\n\n![Local fixture](/optimizer-fixture.png)\n\n' + [diagram, invalid, blocked].join('\n\n');
+    const expectDiagram = async () => {
+      const diagram = page.getByRole('img', { name: /^Mermaid (diagram|도식)$/ });
+      await diagram.waitFor();
+      await diagram.evaluate(img => img.decode());
+      assert.ok(await diagram.evaluate(img => img.naturalWidth > 1 && img.getBoundingClientRect().width <= img.parentElement.clientWidth));
+    };
+    await page.goto(origin + '/blog/create');
+    await page.getByRole('textbox', { name: /^(내용|Content)/ }).fill(body);
+    await page.getByRole('button', { name: /^(미리보기|Preview)$/ }).click();
+    await expectDiagram();
+
     const name = 'browser-test.txt';
     const buffer = Buffer.from('Synthetic attachment for local verification.\n');
     const detail = await page.goto(url);
@@ -55,6 +69,8 @@ module.exports = async function browserSmoke(origin, runtime, writer) {
     await page.waitForURL(origin + '/blog/edit/synthetic-0');
     await field.fill(title);
     await page.getByRole('textbox', { name: /^(내용|Content)/ }).fill(body);
+    await page.getByRole('button', { name: /^(미리보기|Preview)$/ }).click();
+    await expectDiagram();
     const [upload] = await Promise.all([
       response('/api/upload', 'POST'),
       page.locator('input[type=file]').setInputFiles({ name, mimeType: 'text/plain', buffer }),
@@ -85,6 +101,26 @@ module.exports = async function browserSmoke(origin, runtime, writer) {
     await image.waitFor();
     await image.evaluate(node => node.decode());
     assert.equal(await image.evaluate(node => node.naturalWidth), 1);
+    await expectDiagram();
+    for (const fallback of ['A[', '%%{init:']) {
+      await page.locator('pre[data-mermaid-state=fallback]').filter({ hasText: fallback }).waitFor();
+    }
+    const proof = process.env.BLOG_MERMAID_PROOF_DIR;
+    if (proof) {
+      fs.mkdirSync(proof, { recursive: true });
+      for (const locale of ['ko','en']) for (const theme of ['light','dark']) {
+        await page.evaluate(([l,t]) => { localStorage.setItem('language', l); localStorage.setItem('theme-mode', t); }, [locale,theme]);
+        await page.reload();
+        for (const viewport of [{width:1440,height:900},{width:390,height:844}]) {
+          await page.setViewportSize(viewport);
+          await expectDiagram();
+          await page.locator('figure[data-mermaid-state=rendered]').scrollIntoViewIfNeeded();
+          await page.screenshot({path:path.join(proof, [locale,theme,viewport.width].join('-')+'.png')});
+        }
+      }
+      await page.setViewportSize({width:1280,height:900});
+    }
+
 
     const comment = 'Browser comment roundtrip';
     const input = page.getByPlaceholder(/^(댓글 작성|Write Comment)/);
