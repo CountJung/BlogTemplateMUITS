@@ -10,9 +10,9 @@ const original = process.cwd();
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'blog-index-'));
 process.chdir(scratch);
 process.env.ADMIN_EMAILS = 'admin@example.test';
-const { getAllPosts, getPostById, incrementViews, savePost, updatePost, deletePost } = require('../lib/posts.ts');
+const { getAllPosts, getPostById, incrementViews, savePost, updatePost, deletePost, postEditRevision, getPendingPostTranslation, finishPostTranslation } = require('../lib/posts.ts');
 const { getPublicPostPage } = require('../lib/public-posts.ts');
-const folder = path.join(scratch, 'content/posts/2026/12/14');
+const folder = path.resolve('content/posts/2026/12/14');
 const input = id => ({ id, date: '2026-12-14', title: 'Index', author: 'Writer', authorEmail: 'w@example.test',
   content: '본문 Needle', excerpt: 'excerptOnly', tags: ['Exact'] });
 
@@ -33,7 +33,7 @@ test('warm detail reuses the exact path but still reads the original', t => {
   assert.ok(incrementViews('post-1').success);
   dirs.mock.resetCalls();
   assert.equal(getPostById('post-1').views, 1);
-  assert.equal(dirs.mock.callCount(), 0);
+  assert.equal(dirs.mock.callCount(), 1, 'only the affected directory is re-listed after the atomic replacement');
 });
 
 test('warm search reads no Markdown, preserves ordering, tags and per-request permissions', t => {
@@ -116,5 +116,61 @@ test('replacing a cached ancestor with a link cannot redirect reads or mutations
   } finally {
     fs.unlinkSync(folder);
     fs.renameSync(moved, folder);
+  }
+});
+
+
+test('a new duplicate in an existing directory invalidates warm reads without exposing either copy', () => {
+  const id = 'ambiguous';
+  const source = { ...input(id), sourceLanguage: 'ko', content: 'original synthetic body' };
+  const duplicateDir = path.resolve('content/posts/2025/12/14');
+  const duplicateFile = path.join(duplicateDir, id + '.md');
+  const originalFile = path.join(folder, id + '.md');
+  fs.mkdirSync(duplicateDir, { recursive: true });
+  assert.ok(savePost(source).success);
+  assert.equal(getPostById(id).content.trim(), source.content);
+  const original = fs.readFileSync(originalFile, 'utf8');
+  const existingJob = getPendingPostTranslation();
+  assert.equal(existingJob.id, id);
+  fs.writeFileSync(duplicateFile, original.replace(source.content, 'different synthetic body'));
+  try {
+    assert.equal(getPostById(id), null);
+    assert.equal(getPublicPostPage({}).posts.some(post => post.id === id), false);
+    assert.equal(getAllPosts({ includeAmbiguous: true }).filter(post => post.id === id).length, 2);
+    assert.equal(updatePost(id, source).success, false);
+    assert.equal(incrementViews(id).success, false);
+    assert.equal(deletePost(id).success, false);
+    assert.equal(finishPostTranslation(id, existingJob.key, { title: 'Test', excerpt: '', content: 'Test' }), false);
+    assert.equal(savePost(source).error, 'Post already exists');
+    assert.ok(savePost({ ...input('separate'), sourceLanguage: 'ko' }).success);
+    assert.equal(getPendingPostTranslation().id, 'separate');
+    const script = 'process.stdout.write(String(require(process.argv[1]).getPostById("ambiguous")));';
+    assert.equal(execFileSync(process.execPath, ['-r', require.resolve('./helpers/register-tsx.cjs'), '-e',
+      script, require.resolve('../lib/posts.ts')], { encoding: 'utf8' }), 'null');
+    assert.equal(fs.readFileSync(originalFile, 'utf8'), original);
+  } finally {
+    fs.unlinkSync(duplicateFile);
+    assert.equal(getPostById(id).content.trim(), source.content);
+    assert.ok(deletePost(id).success);
+    assert.ok(deletePost('separate').success);
+  }
+});
+
+test('filename and Markdown body outrank front matter; edit revisions bind to the target ID', () => {
+  const id = 'canonical-fixture';
+  fs.writeFileSync(path.join(folder, id + '.md'),
+    '---\nid: different-fixture\ntitle: Canonical fixture\ncontent: Ignored decoy\ndate: "2026-12-14"\n---\nCanonical markdown\n');
+  try {
+    const post = getPostById(id);
+    assert.equal(post.id, id);
+    assert.equal(post.content.trim(), 'Canonical markdown');
+    assert.equal(getPostById('different-fixture'), null);
+    assert.deepEqual(getPublicPostPage({ q: 'Canonical markdown' }).posts.map(p => p.id), [id]);
+    assert.equal(getPublicPostPage({ q: 'Ignored decoy' }).totalPosts, 0);
+    const wrongRevision = postEditRevision({ ...post, id: 'different-fixture' });
+    assert.notEqual(wrongRevision, postEditRevision(post));
+    assert.equal(updatePost(id, { ...input(id), authorEmail: post.authorEmail }, { expected: wrongRevision }).error, 'POST_CHANGED');
+  } finally {
+    assert.ok(deletePost(id).success);
   }
 });

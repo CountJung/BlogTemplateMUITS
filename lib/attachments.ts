@@ -45,7 +45,8 @@ export function inspectAttachmentReferences() {
   return withStoreLock(() => {
     const index = readIndex();
     const references = new Map<string, string[]>();
-    for (const post of getAllPosts()) for (const attachment of post.attachments || []) {
+    // Conflicted posts are hidden from routes, but still own references in the physical store.
+    for (const post of getAllPosts({ includeAmbiguous: true })) for (const attachment of post.attachments || []) {
       const relative = relativeUrl(attachment.url);
       if (relative) references.set(relative, [...(references.get(relative) || []), post.id]);
     }

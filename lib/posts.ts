@@ -31,7 +31,7 @@ function revision(post: Pick<BlogPost, 'sourceLanguage' | 'title' | 'excerpt' | 
 }
 export function postEditRevision(post: BlogPost): string {
   return createHash('sha256').update(JSON.stringify([
-    post.sourceLanguage, post.title, post.excerpt, post.content, publishedTranslation(post) ?? null,
+    post.id, post.sourceLanguage, post.title, post.excerpt, post.content, publishedTranslation(post) ?? null,
     post.tags, post.attachments ?? [], post.authorEmail ?? null,
   ])).digest('hex');
 }
@@ -74,7 +74,9 @@ function nextTranslation(post: StoredPost): number | undefined {
   return 0;
 }
 
-let paths = new Map<string, PostFile>();
+// Duplicate basenames have no canonical target. Retain their keys to reject creation as well.
+let paths = new Map<string, string | null>();
+let directories = new Map<string, { signature: string; entries: fs.Dirent[] }>();
 let searchIndex = new Map<string, { signature: string; entry: SearchEntry }>();
 
 function inspect(file: string) {
@@ -97,37 +99,50 @@ function safeDirectory(dir: string, allowMissing = false): boolean {
   return true;
 }
 
-function scanPosts(): PostFile[] {
+function scanPosts(collectSignatures = true): PostFile[] {
   const files: PostFile[] = [];
-  const next = new Map<string, PostFile>();
+  const next = new Map<string, string | null>();
+  const scanned = new Map<string, { signature: string; entries: fs.Dirent[] }>();
   function visit(dir: string) {
-    for (const name of fs.readdirSync(/* turbopackIgnore: true */ dir)) {
-      const fullPath = path.join(dir, name);
-      const stat = inspect(fullPath);
-      if (!stat || stat.isSymbolicLink()) continue;
-      if (stat.isDirectory()) visit(fullPath);
-      else if (stat.isFile() && name.endsWith('.md')) {
-        const file = { fullPath, signature: signature(stat) };
-        files.push(file);
-        const id = name.slice(0, -3);
-        if (!next.has(id)) next.set(id, file); // Preserve first-match traversal order.
+    const stat = inspect(dir);
+    if (!stat?.isDirectory()) return;
+    const stamp = signature(stat);
+    const cached = directories.get(dir);
+    const snapshot = cached?.signature === stamp ? cached : {
+      signature: stamp,
+      entries: fs.readdirSync(/* turbopackIgnore: true */ dir, { withFileTypes: true }),
+    };
+    scanned.set(dir, snapshot);
+    for (const entry of snapshot.entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) visit(fullPath);
+      else if (entry.isFile() && entry.name.endsWith('.md')) {
+        const file = collectSignatures ? inspect(fullPath) : null;
+        if (collectSignatures && !file?.isFile()) continue;
+        const id = entry.name.slice(0, -3);
+        next.set(id, next.has(id) ? null : fullPath);
+        if (file) files.push({ fullPath, signature: signature(file) });
       }
     }
   }
   if (safeDirectory(postsDirectory)) visit(postsDirectory);
   paths = next;
+  directories = scanned;
   return files;
 }
 
 function findPostPath(id: string): string | null {
   if (!isValidPostId(id)) return null;
-  const cached = paths.get(id);
-  if (cached && safeDirectory(path.dirname(cached.fullPath))) {
-    const stat = inspect(cached.fullPath);
-    if (stat?.isFile() && signature(stat) === cached.signature) return cached.fullPath;
+  // Check directory membership, not only the cached target. Re-list changed directories
+  // without reading every Markdown file after a view-count or translation write.
+  let refresh = !safeDirectory(postsDirectory) || !directories.size;
+  if (!refresh) for (const [dir, previous] of directories) {
+    const stat = inspect(dir);
+    if (!stat?.isDirectory() || signature(stat) !== previous.signature) { refresh = true; break; }
   }
-  scanPosts();
-  return paths.get(id)?.fullPath ?? null;
+  const cached = paths.get(id);
+  if (refresh || (cached && !inspect(cached)?.isFile())) scanPosts(false);
+  return paths.get(id) ?? null;
 }
 
 function readPost(fullPath: string, fallbackDate = new Date().toISOString().slice(0, 10)): StoredPost {
@@ -135,15 +150,15 @@ function readPost(fullPath: string, fallbackDate = new Date().toISOString().slic
   // Disable gray-matter's global cache of mutable front matter and old revisions.
   const { data, content } = matter(raw, {});
   return {
-    id: path.basename(fullPath, '.md'),
     title: data.title || '',
     author: data.author || 'Unknown',
     date: data.date || fallbackDate,
     tags: data.tags || [],
     views: data.views || 0,
-    content,
     excerpt: data.excerpt || content.substring(0, 200) + '...',
     ...data,
+    id: path.basename(fullPath, '.md'),
+    content,
   };
 }
 
@@ -152,15 +167,20 @@ function newestFirst(a: PostMeta, b: PostMeta): number {
   return b.date.localeCompare(a.date) || timestamp(b.id) - timestamp(a.id);
 }
 
-export function getAllPosts(): BlogPost[] {
-  return scanPosts().map(file => readPost(file.fullPath)).sort(newestFirst);
+function isUniquePostFile(file: PostFile): boolean {
+  return paths.get(path.basename(file.fullPath, '.md')) === file.fullPath;
+}
+
+export function getAllPosts({ includeAmbiguous = false } = {}): BlogPost[] {
+  const files = scanPosts();
+  return (includeAmbiguous ? files : files.filter(isUniquePostFile)).map(file => readPost(file.fullPath)).sort(newestFirst);
 }
 
 // Process-local only. Never store a session, effective permissions or attachments here.
 export function getPostSearchEntries(): SearchEntry[] {
   const next = new Map<string, { signature: string; entry: SearchEntry }>();
   const today = new Date().toISOString().slice(0, 10);
-  const entries = scanPosts().map(({ fullPath, signature }) => {
+  const entries = scanPosts().filter(isUniquePostFile).map(({ fullPath, signature }) => {
     let item = searchIndex.get(fullPath);
     if (item?.signature !== signature) {
       const post = readPost(fullPath, '');
@@ -193,14 +213,6 @@ export function getPostById(id: string): BlogPost | null {
 function writePost(fullPath: string, contents: string) {
   atomicWriteText(fullPath, contents);
   searchIndex.delete(fullPath);
-  const id = path.basename(fullPath, '.md');
-  paths.delete(id);
-  try {
-    const stat = inspect(fullPath);
-    if (stat?.isFile()) paths.set(id, { fullPath, signature: signature(stat) });
-  } catch {
-    // The write is committed. Fall back to a scan on the next lookup.
-  }
 }
 
 // 조회수 증가
@@ -275,7 +287,8 @@ export function savePost(postData: PostFormData): PostSaveResult {
       if (invalid) return { success: false, error: invalid };
       const { id, content, date, manualTranslation, sourceLanguage, ...frontmatter } = postData;
       if (manualTranslation && !sourceLanguage) return { success: false, error: 'Select the source language first' };
-      if (findPostPath(id)) return { success: false, error: 'Post already exists' };
+      findPostPath(id); // Refresh membership before checking unique or ambiguous IDs.
+      if (paths.has(id)) return { success: false, error: 'Post already exists' };
     
       // 날짜가 없으면 현재 날짜 사용
       const postDate = date || new Date().toISOString().split('T')[0];
@@ -369,15 +382,17 @@ export function updatePostTranslation(id: string, expectedOwner: string | undefi
 }
 
 export function getPendingPostTranslation(now = Date.now()) {
-  const candidate = getPostSearchEntries().reverse().find(p => p.translateAfter !== undefined && p.translateAfter <= now);
-  if (!candidate) return null;
-  const fullPath = findPostPath(candidate.id);
-  if (!fullPath) return null;
-  const post = readPost(fullPath);
-  const next = nextTranslation(post);
-  const locale = post.translationDraft?.source ?? post.sourceLanguage;
-  if (!isPostLanguage(locale) || next === undefined || next > now) return null;
-  return { id: candidate.id, key: post.translationDraft?.token ?? revision(post), locale, title: post.title, excerpt: post.excerpt, content: post.content };
+  for (const candidate of getPostSearchEntries().reverse()) {
+    if (candidate.translateAfter === undefined || candidate.translateAfter > now) continue;
+    const fullPath = findPostPath(candidate.id);
+    if (!fullPath) continue;
+    const post = readPost(fullPath);
+    const next = nextTranslation(post);
+    const locale = post.translationDraft?.source ?? post.sourceLanguage;
+    if (!isPostLanguage(locale) || next === undefined || next > now) continue;
+    return { id: candidate.id, key: post.translationDraft?.token ?? revision(post), locale, title: post.title, excerpt: post.excerpt, content: post.content };
+  }
+  return null;
 }
 
 export function postTranslationStatus(id: string): 'review' | 'pending' | 'failed' | 'disabled' | 'limit' | null {

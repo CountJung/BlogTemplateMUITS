@@ -78,16 +78,16 @@ export default async function handler(
         return res.status(403).json({ message: '게시글을 수정할 권한이 없습니다.' });
       }
 
+      const expected = req.body?.revision;
+      if (typeof expected !== 'string' || !/^[a-f0-9]{64}$/.test(expected)) {
+        return res.status(400).json({ message: 'Invalid revision' });
+      }
       if (!allowRequest(req, res, 'POST_WRITE', session.user.email)) return;
 
       try {
-        const expected = req.body?.revision;
-        if (expected !== undefined && (typeof expected !== 'string' || !/^[a-f0-9]{64}$/.test(expected))) {
-          return res.status(400).json({ message: 'Invalid revision' });
-        }
         if (req.method === 'PATCH') {
           const { sourceLanguage, manualTranslation } = req.body || {};
-          if (!expected || !isPostLanguage(sourceLanguage) || !validTranslationText(manualTranslation)) {
+          if (!isPostLanguage(sourceLanguage) || !validTranslationText(manualTranslation)) {
             return res.status(400).json({ message: 'Invalid translation' });
           }
           const result = updatePostTranslation(id, post.authorEmail, expected, sourceLanguage, manualTranslation);

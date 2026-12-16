@@ -219,8 +219,14 @@ async function main() {
     }
     check((await request('/blog/edit/synthetic-0')).status, 307);
     check((await request('/blog/edit/synthetic-0', { user: 'other' })).status, 404);
-    check((await request('/blog/edit/synthetic-0', { user: 'writer' })).status, 200);
-    const update = { title: 'Updated synthetic', content: 'Synthetic updated', tags: [], attachments: [] };
+    const editProps = async (id, user) => {
+      const res = await request(`/_next/data/${buildId}/blog/edit/${id}.json`, { user });
+      check(res.status, 200);
+      check(res.headers.get('cache-control'), 'private, no-store');
+      return (await res.json()).pageProps;
+    };
+    const { initialRevision: writerRevision } = await editProps('synthetic-0', 'writer');
+    const update = { revision: writerRevision, title: 'Updated synthetic', content: 'Synthetic updated', tags: [], attachments: [] };
     check((await request('/api/posts/synthetic-0', { method: 'PUT', body: update, user: 'other' })).status, 403);
     check((await request('/api/posts/synthetic-0', { method: 'PUT', body: update, user: 'writer' })).status, 200);
     // Keep the same signed session cookie while revoking its privileges in storage.
@@ -284,11 +290,24 @@ async function main() {
     }
     check((await request('/api/posts', { method: 'POST', body: detailPost, user: 'admin' })).status, 201);
     await expectDetailImmediately(200, 'detail_original_fixture');
-    const editedDetailPost = { ...detailPost, content: 'detail_edited_fixture' };
+    const { initialRevision: detailRevision } = await editProps(detailPost.id, 'admin');
+    const editedDetailPost = { ...detailPost, revision: detailRevision, content: 'detail_edited_fixture' };
     check((await request(`/api/posts/${detailPost.id}`, { method: 'PUT', body: editedDetailPost, user: 'admin' })).status, 200);
     await expectDetailImmediately(200, 'detail_edited_fixture');
     check((await request(`/api/delete-post?id=${detailPost.id}`, { method: 'DELETE', user: 'admin' })).status, 200);
     await expectDetailImmediately(404);
+    const invalidUpdate = { title: 'Invalid edit fixture', content: 'Must not save' };
+    check((await request('/api/posts/synthetic-1', { method: 'PUT', body: invalidUpdate, user: 'other' })).status, 403);
+    const fixtureRevision = (await editProps('synthetic-1', 'writer')).initialRevision;
+    const duplicatePath = path.join(runtime, 'content/posts/2026/10/23/synthetic-1.md');
+    const duplicateSource = path.join(runtime, 'content/posts/2026/10/synthetic-1.md');
+    fs.copyFileSync(duplicatePath, duplicateSource);
+    check((await request('/blog/synthetic-1')).status, 404);
+    check((await request('/blog/edit/synthetic-1', { user: 'writer' })).status, 404);
+    check((await request('/api/posts/synthetic-1', { method: 'PUT', body: { ...invalidUpdate, revision: fixtureRevision }, user: 'writer' })).status, 404);
+    fs.unlinkSync(duplicateSource);
+    await request('/blog/synthetic-1').then(res => check(res.status, 200));
+    check((await request('/api/posts/synthetic-1', { method: 'PUT', body: invalidUpdate, user: 'admin' })).status, 400);
     console.log(`HTTP smoke passed: ${checks} assertions; isolated ${production ? 'production next start' : 'standalone'} runtime; 23 synthetic posts; real signed local sessions and multipart requests.`);
   } catch (error) {
     if (output) console.error(output.slice(-4000));

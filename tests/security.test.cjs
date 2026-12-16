@@ -25,7 +25,7 @@ Module._load = function(request, parent, isMain) {
   return originalLoad.call(this, request, parent, isMain);
 };
 const load = file => require(path.join(root, file));
-const { savePost, getPostById, getAllPosts, deletePost } = load('lib/posts.ts');
+const { savePost, getPostById, postEditRevision, getAllPosts, deletePost } = load('lib/posts.ts');
 const { createOrUpdateUser, updateUserRole } = load('lib/users.ts');
 const { getPublicPostPage, toPublicPost } = load('lib/public-posts.ts');
 const { resolveUpload, validatedUploadExtension } = load('lib/uploads.ts');
@@ -110,6 +110,7 @@ test('exact ID lookup cannot alias a suffix and recursive IDs include dated post
 });
 test('edit/delete forbid nonauthor, downgraded author and banned author despite stale session flags', async () => {
   const body = { ...input('owned'), title: 'Updated', authorEmail: 'spoof@example.test' };
+  const fresh = () => ({ ...body, revision: postEditRevision(getPostById('owned')) });
   asUser('other', true); assert.equal((await call('posts/[id]', 'PUT', body, { id: 'owned' })).statusCode, 403);
   assert.equal((await call('delete-post', 'DELETE', {}, { id: 'owned' })).statusCode, 403);
   updateUserRole('writer@example.test', UserRole.READER); asUser('writer', true);
@@ -118,9 +119,9 @@ test('edit/delete forbid nonauthor, downgraded author and banned author despite 
   updateUserRole('writer@example.test', UserRole.BANNED);
   assert.equal((await call('posts/[id]', 'PUT', body, { id: 'owned' })).statusCode, 403);
   updateUserRole('writer@example.test', UserRole.WRITER); asUser('writer');
-  assert.equal((await call('posts/[id]', 'PUT', body, { id: 'owned' })).statusCode, 200);
+  assert.equal((await call('posts/[id]', 'PUT', fresh(), { id: 'owned' })).statusCode, 200);
   assert.equal(getPostById('owned').authorEmail, 'writer@example.test');
-  asUser('admin'); assert.equal((await call('posts/[id]', 'PUT', body, { id: 'owned' })).statusCode, 200);
+  asUser('admin'); assert.equal((await call('posts/[id]', 'PUT', fresh(), { id: 'owned' })).statusCode, 200);
 });
 test('attachment URLs cannot escape storage; deleting a post cannot remove shared files', async () => {
   asUser('writer');
