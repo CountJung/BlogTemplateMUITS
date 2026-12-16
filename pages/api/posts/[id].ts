@@ -92,8 +92,6 @@ export default async function handler(
           }
           const result = updatePostTranslation(id, post.authorEmail, expected, sourceLanguage, manualTranslation);
           if (!result.success) return res.status(409).json({ message: result.error });
-          try { await res.revalidate(`/blog/${encodeURIComponent(id)}`); }
-          catch { console.warn('[blog-posts] Detail refresh deferred.'); }
           logAction({ action: 'post.update', outcome: 'success', actor: { email: session.user.email },
             ip, userAgent, target: { type: 'post', id }, meta: { translationOnly: true } });
           return res.status(200).json({ id, revision: result.revision });
@@ -127,13 +125,6 @@ export default async function handler(
         if (result.error === 'POST_CHANGED') return res.status(409).json({ message: result.error });
 
         if (result.success) {
-          // An editor expects the original or manually corrected translation after saving.
-          // If revalidation fails, the existing time-based refresh still applies.
-          try {
-            await res.revalidate(`/blog/${encodeURIComponent(id)}`);
-          } catch {
-            console.warn('[blog-posts] Detail refresh deferred.');
-          }
           logAction({
             action: 'post.update',
             outcome: 'success',

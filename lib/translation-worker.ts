@@ -51,7 +51,7 @@ function proseSpans(markdown: string, locale: PostLanguage): Span[] {
   function visit(node: SyntaxNode) {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
-    if (node.type === 'code' && node.lang === 'mermaid' && start !== undefined && end !== undefined) {
+    if (node.type === 'code' && node.lang?.toLowerCase() === 'mermaid' && start !== undefined && end !== undefined) {
       diagramSpans(markdown.slice(start, end), start, spans, needsTranslation);
       return;
     }

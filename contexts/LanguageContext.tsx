@@ -28,16 +28,33 @@ export const LanguageProvider: React.FC<LanguageProviderProps> = ({ children, in
   const [language, setLanguageState] = useState<Language>(initialLanguage);
 
   useEffect(() => {
-    // Load language from localStorage on client side
-    const savedLanguage = localStorage.getItem('language') as Language;
-    if (savedLanguage && (savedLanguage === 'ko' || savedLanguage === 'en')) {
-      setLanguageState(savedLanguage);
-    }
+    const sync = () => {
+      let saved: string | null = null;
+      try { saved = window.localStorage.getItem('language'); } catch { /* Storage can be blocked. */ }
+      if (saved === 'ko' || saved === 'en') {
+        setLanguageState(saved);
+      } else {
+        const primary = window.navigator.languages?.[0] || window.navigator.language;
+        setLanguageState(/^ko(?:[-_]|$)/i.test(primary) ? 'ko' : 'en');
+      }
+    };
+    sync();
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === 'language' || event.key === null) sync();
+    };
+    window.addEventListener('languagechange', sync);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('languagechange', sync);
+      window.removeEventListener('storage', onStorage);
+    };
   }, []);
+
+  useEffect(() => { document.documentElement.lang = language; }, [language]);
 
   const setLanguage = useCallback((lang: Language) => {
     setLanguageState(lang);
-    localStorage.setItem('language', lang);
+    try { window.localStorage.setItem('language', lang); } catch { /* Current page still switches. */ }
   }, []);
 
   const t = useCallback((key: string, params?: Record<string, string | number>): string => {

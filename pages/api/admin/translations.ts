@@ -48,10 +48,5 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(400).end();
   }
   if (!publishTranslationDraft(id, token, text)) return res.status(409).end();
-  try {
-    await res.revalidate(`/blog/${encodeURIComponent(id)}`);
-  } catch {
-    console.warn('[blog-translation] Detail refresh deferred.');
-  }
   return res.status(200).json({ published: true });
 }

@@ -37,10 +37,22 @@ module.exports = async function browserSmoke(origin, runtime, writer) {
     const response = (route, method) => page.waitForResponse(r =>
       r.url() === origin + route && r.request().method() === method);
 
+    for (const [locale, expected] of [['ko-KR', 'ko'], ['en-US', 'en'], ['ja-JP', 'en']]) {
+      const first = await browser.newContext({ locale, serviceWorkers: 'block' });
+      await first.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+      const visitor = await first.newPage();
+      await visitor.goto(origin + '/blog');
+      await visitor.waitForFunction(lang => document.documentElement.lang === lang, expected);
+      assert.equal(await visitor.evaluate(() => localStorage.getItem('language')), null);
+      await visitor.evaluate(() => localStorage.setItem('language', 'ko'));
+      await visitor.reload();
+      await visitor.waitForFunction(() => document.documentElement.lang === 'ko');
+      await first.close();
+    }
     const url = origin + '/blog/synthetic-0';
     const title = 'Browser edited post';
     const caption = 'Browser Markdown roundtrip';
-    const diagram = ['```mermaid', 'flowchart LR', '  A[준비] --> B[검증]', '```'].join('\n');
+    const diagram = ['```Mermaid', 'flowchart LR', '  A[준비] --> B[검증]', '```'].join('\n');
     const invalid = ['```mermaid', 'flowchart LR', 'A[', '```'].join('\n');
     const blocked = ['```mermaid', 'flowchart LR', '%%{init: {"securityLevel": "loose"}}%%', 'A --> B', '```'].join('\n');
     const body = '**' + caption + '**\n\n![Local fixture](/optimizer-fixture.png)\n\n' + [diagram, invalid, blocked].join('\n\n');
@@ -91,13 +103,7 @@ module.exports = async function browserSmoke(origin, runtime, writer) {
     await page.waitForURL(url);
 
     // The first response after the ISR interval may still be stale.
-    const deadline = Date.now() + 40000;
-    const heading = page.getByRole('heading', { name: title, exact: true });
-    while (!(await heading.isVisible()) && Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      await page.goto(url + '?refresh=' + Date.now());
-    }
-    assert.ok(await heading.isVisible(), 'Edited detail did not refresh: ' + JSON.stringify(await page.getByRole('heading').allTextContents()));
+    await page.getByRole('heading', { name: title, exact: true }).waitFor();
     await page.getByText(caption, { exact: true }).waitFor();
     const image = page.getByRole('img', { name: 'Local fixture' });
     await image.waitFor();
@@ -105,7 +111,7 @@ module.exports = async function browserSmoke(origin, runtime, writer) {
     assert.equal(await image.evaluate(node => node.naturalWidth), 1);
     await expectDiagram();
     for (const fallback of ['A[', '%%{init:']) {
-      await page.locator('pre[data-mermaid-state=fallback]').filter({ hasText: fallback }).waitFor();
+      await page.locator('[data-mermaid-state=fallback]').filter({ hasText: fallback }).waitFor();
     }
     const proof = process.env.BLOG_MERMAID_PROOF_DIR;
     if (proof) {
@@ -117,7 +123,11 @@ module.exports = async function browserSmoke(origin, runtime, writer) {
           await page.setViewportSize(viewport);
           await expectDiagram();
           await page.locator('figure[data-mermaid-state=rendered]').scrollIntoViewIfNeeded();
-          await page.screenshot({path:path.join(proof, [locale,theme,viewport.width].join('-')+'.png')});
+          await page.screenshot({ animations: 'disabled', path: path.join(proof, [locale,theme,viewport.width].join('-')+'.png') });
+          const fallback = page.locator('[data-mermaid-state=fallback]').filter({ hasText: 'A[' }).first();
+          await fallback.scrollIntoViewIfNeeded();
+          await fallback.getByText(locale === 'ko' ? 'Mermaid 도식을 표시할 수 없어 원문 코드를 보여줍니다.' : 'This Mermaid diagram could not be rendered. The original code is shown below.', { exact: true }).waitFor();
+          await page.screenshot({ animations: 'disabled', path: path.join(proof, [locale,theme,viewport.width,'fallback'].join('-')+'.png') });
         }
       }
       await page.setViewportSize({width:1280,height:900});

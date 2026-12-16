@@ -44,7 +44,10 @@ module.exports = async function checkTranslationBrowser(origin, runtime, admin) 
     assert.equal(generated.data.translation, undefined);
     const anonymous = await browser.newContext();
     const publicPage = await anonymous.newPage();
+    // Finish the page's asynchronous view write before injecting the synthetic translator result.
+    const firstView = publicPage.waitForResponse(response => response.url() === origin + '/api/posts/synthetic-0/view' && response.request().method() === 'POST');
     await publicPage.goto(origin + '/blog/synthetic-0');
+    await (await firstView).finished();
     assert.ok((await publicPage.locator('#__NEXT_DATA__').textContent()).includes('합성 NAS 배포 가이드'));
     generated.data.translationDraft.text = output;
     fs.writeFileSync(existing, matter.stringify(generated.content, generated.data, {}));
@@ -87,7 +90,13 @@ module.exports = async function checkTranslationBrowser(origin, runtime, admin) 
         }
       }
     }
+    const firstAfterPublish = await anonymous.request.get(origin + '/blog/synthetic-0');
+    assert.equal(firstAfterPublish.headers()['cache-control'], 'private, no-store');
+    assert.ok((await firstAfterPublish.text()).includes('Reviewed NAS guide'));
+    await publicPage.evaluate(() => localStorage.setItem('language', 'en'));
     await publicPage.reload();
+    await publicPage.getByRole('heading', { name: 'Reviewed NAS guide' }).waitFor();
+    await publicPage.locator('[data-mermaid-state="rendered"] img').waitFor();
     const published = JSON.parse(await publicPage.locator('#__NEXT_DATA__').textContent()).props.pageProps.post;
     assert.equal(published.title, '합성 NAS 배포 가이드');
     assert.equal(published.content.trim(), caption);

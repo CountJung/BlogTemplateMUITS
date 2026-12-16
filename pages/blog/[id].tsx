@@ -1,7 +1,7 @@
 import BlogMarkdown from '../../components/BlogMarkdown';
 import { toPublicPost } from '../../lib/public-posts';
 import React, { useState, useEffect } from 'react';
-import type { NextPage, GetStaticPaths, GetStaticProps } from 'next';
+import type { NextPage, GetServerSideProps } from 'next';
 import {
   Typography,
   Box,
@@ -571,28 +571,12 @@ const BlogPostPage: NextPage<BlogDetailPageProps> = ({ post }) => {
   );
 };
 
-// Operational Markdown belongs to the server at runtime, not to build artifacts.
-export const getStaticPaths: GetStaticPaths = async () => ({ paths: [], fallback: 'blocking' });
-
-const DETAIL_REVALIDATE_SECONDS = 10;
-
-export const getStaticProps: GetStaticProps<BlogDetailPageProps> = async ({ params }) => {
-  const post = getPostById(params?.id as string);
-  
-  if (!post) {
-    return {
-      notFound: true,
-      // A post published after a prior 404 must be discoverable without a rebuild.
-      revalidate: DETAIL_REVALIDATE_SECONDS,
-    };
-  }
-  
-  return {
-    props: {
-      post: toPublicPost(post),
-    },
-    revalidate: DETAIL_REVALIDATE_SECONDS,
-  };
+// Re-read the published file on navigation; no stale ISR response after a translation write.
+export const getServerSideProps: GetServerSideProps<BlogDetailPageProps> = async ({ params, res }) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const id = params?.id;
+  const post = typeof id === 'string' ? getPostById(id) : null;
+  return post ? { props: { post: toPublicPost(post) } } : { notFound: true };
 };
 
 export default BlogPostPage;
