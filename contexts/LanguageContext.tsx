@@ -1,11 +1,15 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
-import { Language, Translations } from '../types/language';
+import { Language } from '../types/language';
 import { ko } from '../locales/ko';
 import { en } from '../locales/en';
 
+export type LanguagePreference = Language | 'system';
+
 interface LanguageContextType {
   language: Language;
-  setLanguage: (lang: Language) => void;
+  systemLanguage: Language;
+  preference: LanguagePreference;
+  setPreference: (value: LanguagePreference) => void;
   t: (key: string, params?: Record<string, string | number>) => string;
 }
 
@@ -25,36 +29,39 @@ interface LanguageProviderProps {
 }
 
 export const LanguageProvider: React.FC<LanguageProviderProps> = ({ children, initialLanguage = 'ko' }) => {
-  const [language, setLanguageState] = useState<Language>(initialLanguage);
+  const [preference, setPreferenceState] = useState<LanguagePreference>('system');
+  const [systemLanguage, setSystemLanguage] = useState<Language>(initialLanguage);
+  const language = preference === 'system' ? systemLanguage : preference;
 
   useEffect(() => {
-    const sync = () => {
-      let saved: string | null = null;
-      try { saved = window.localStorage.getItem('language'); } catch { /* Storage can be blocked. */ }
-      if (saved === 'ko' || saved === 'en') {
-        setLanguageState(saved);
-      } else {
-        const primary = window.navigator.languages?.[0] || window.navigator.language;
-        setLanguageState(/^ko(?:[-_]|$)/i.test(primary) ? 'ko' : 'en');
-      }
+    const readPreference = () => {
+      try {
+        const value = window.localStorage.getItem('language');
+        setPreferenceState(value === 'ko' || value === 'en' ? value : 'system');
+      } catch { /* Explicit choices still work for the current page. */ }
     };
-    sync();
+    const readSystemLanguage = () => {
+      const primary = window.navigator.languages?.[0] || window.navigator.language;
+      setSystemLanguage(/^ko(?:[-_]|$)/i.test(primary) ? 'ko' : 'en');
+    };
+    readPreference();
+    readSystemLanguage();
     const onStorage = (event: StorageEvent) => {
-      if (event.key === 'language' || event.key === null) sync();
+      if (event.key === 'language' || event.key === null) readPreference();
     };
-    window.addEventListener('languagechange', sync);
+    window.addEventListener('languagechange', readSystemLanguage);
     window.addEventListener('storage', onStorage);
     return () => {
-      window.removeEventListener('languagechange', sync);
+      window.removeEventListener('languagechange', readSystemLanguage);
       window.removeEventListener('storage', onStorage);
     };
   }, []);
 
   useEffect(() => { document.documentElement.lang = language; }, [language]);
 
-  const setLanguage = useCallback((lang: Language) => {
-    setLanguageState(lang);
-    try { window.localStorage.setItem('language', lang); } catch { /* Current page still switches. */ }
+  const setPreference = useCallback((value: LanguagePreference) => {
+    setPreferenceState(value);
+    try { window.localStorage.setItem('language', value); } catch { /* Current page still switches. */ }
   }, []);
 
   const t = useCallback((key: string, params?: Record<string, string | number>): string => {
@@ -88,7 +95,7 @@ export const LanguageProvider: React.FC<LanguageProviderProps> = ({ children, in
   }, [language]);
 
   return (
-    <LanguageContext.Provider value={{ language, setLanguage, t }}>
+    <LanguageContext.Provider value={{ language, systemLanguage, preference, setPreference, t }}>
       {children}
     </LanguageContext.Provider>
   );

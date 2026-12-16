@@ -94,6 +94,7 @@ export const en: Translations = {
     views: 'Views',
     settings: 'Settings',
     language: 'Language',
+    changeLanguage: 'Change language',
     theme: 'Theme',
     light: 'Light',
     dark: 'Dark',

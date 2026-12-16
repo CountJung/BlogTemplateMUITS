@@ -28,13 +28,13 @@ import {
   Login as LoginIcon,
   Logout as LogoutIcon,
   AccountCircle as AccountIcon,
-  Translate as TranslateIcon,
 } from '@mui/icons-material';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { useSession, signOut } from 'next-auth/react';
 import ResponsiveDebugger from './ResponsiveDebugger';
 import ThemeSwitcher from './ThemeSwitcher';
+import LanguageSwitcher from './LanguageSwitcher';
 import { LayoutProps, MenuItem as MenuItemType } from '../types/layout';
 import { useLanguage } from '../contexts/LanguageContext';
 import { Settings as SettingsIcon } from '@mui/icons-material';
@@ -48,7 +48,7 @@ const Header: React.FC = () => {
   const isSmallMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const router = useRouter();
   const { data: session, status } = useSession();
-  const { t, language, setLanguage } = useLanguage();
+  const { t } = useLanguage();
 
   const handleMenuOpen = (event: React.MouseEvent<HTMLButtonElement>) => {
     setAnchorEl(event.currentTarget);
@@ -56,10 +56,6 @@ const Header: React.FC = () => {
 
   const handleMenuClose = () => {
     setAnchorEl(null);
-  };
-
-  const toggleLanguage = () => {
-    setLanguage(language === 'ko' ? 'en' : 'ko');
   };
 
   const handleUserMenuOpen = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -116,11 +112,7 @@ const Header: React.FC = () => {
 
         {isMobile ? (
           <>
-            <Tooltip title={language === 'ko' ? 'Switch to English' : '한국어로 변경'}>
-              <IconButton color="inherit" onClick={toggleLanguage}>
-                <TranslateIcon />
-              </IconButton>
-            </Tooltip>
+            <LanguageSwitcher />
             {/* 모바일 테마 스위처 */}
             <ThemeSwitcher />
             
@@ -246,11 +238,7 @@ const Header: React.FC = () => {
             ))}
             
             {/* 데스크톱 테마 스위처 */}
-            <Tooltip title={language === 'ko' ? 'Switch to English' : '한국어로 변경'}>
-              <IconButton color="inherit" onClick={toggleLanguage}>
-                <TranslateIcon />
-              </IconButton>
-            </Tooltip>
+            <LanguageSwitcher />
             <ThemeSwitcher />
             
             {session && (

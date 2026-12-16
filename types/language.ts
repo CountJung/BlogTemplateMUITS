@@ -95,6 +95,7 @@ export interface Translations {
     views: string;
     settings: string;
     language: string;
+    changeLanguage: string;
     theme: string;
     light: string;
     dark: string;

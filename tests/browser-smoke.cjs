@@ -37,6 +37,14 @@ module.exports = async function browserSmoke(origin, runtime, writer) {
     const response = (route, method) => page.waitForResponse(r =>
       r.url() === origin + route && r.request().method() === method);
 
+    const changeLanguage = p => p.getByRole('button', { name: /^(언어 변경|Change language)$/ });
+    const languageOption = (p, choice) => p.getByRole('menuitemradio', {
+      name: { ko: /^한국어$/, en: /^English$/, system: /^(시스템|System)( |$)/ }[choice],
+    });
+    const chooseLanguage = async (p, choice) => {
+      await changeLanguage(p).click();
+      await languageOption(p, choice).click();
+    };
     for (const [locale, expected] of [['ko-KR', 'ko'], ['en-US', 'en'], ['ja-JP', 'en']]) {
       const first = await browser.newContext({ locale, serviceWorkers: 'block' });
       await first.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
@@ -44,10 +52,59 @@ module.exports = async function browserSmoke(origin, runtime, writer) {
       await visitor.goto(origin + '/blog');
       await visitor.waitForFunction(lang => document.documentElement.lang === lang, expected);
       assert.equal(await visitor.evaluate(() => localStorage.getItem('language')), null);
-      await visitor.evaluate(() => localStorage.setItem('language', 'ko'));
+      await changeLanguage(visitor).press('Enter');
+      const initialSystem = languageOption(visitor, 'system');
+      assert.equal(await initialSystem.getAttribute('aria-checked'), 'true');
+      await visitor.keyboard.press('Escape');
+      await visitor.waitForFunction(() => document.activeElement?.getAttribute('aria-label') ===
+        (document.documentElement.lang === 'ko' ? '언어 변경' : 'Change language'));
+      const manual = expected === 'ko' ? 'en' : 'ko';
+      await chooseLanguage(visitor, manual);
+      await visitor.waitForFunction(lang => document.documentElement.lang === lang, manual);
       await visitor.reload();
-      await visitor.waitForFunction(() => document.documentElement.lang === 'ko');
+      await changeLanguage(visitor).click();
+      assert.equal(await languageOption(visitor, manual).getAttribute('aria-checked'), 'true');
+      assert.ok((await languageOption(visitor, 'system').innerText()).trim().endsWith(expected === 'ko' ? '한국어' : 'English'));
+      await languageOption(visitor, 'system').press('Enter');
+      await visitor.waitForFunction(lang => document.documentElement.lang === lang, expected);
+      assert.equal(await visitor.evaluate(() => localStorage.getItem('language')), 'system');
+      await visitor.reload();
+      await visitor.waitForFunction(lang => document.documentElement.lang === lang, expected);
+      await visitor.evaluate(() => {
+        Object.defineProperty(navigator, 'languages', { configurable: true, value: ['fr-FR', 'ko-KR'] });
+        window.dispatchEvent(new Event('languagechange'));
+      });
+      await visitor.waitForFunction(() => document.documentElement.lang === 'en');
+      await chooseLanguage(visitor, 'ko');
+      await visitor.evaluate(() => window.dispatchEvent(new Event('languagechange')));
+      assert.equal(await visitor.locator('html').getAttribute('lang'), 'ko');
       await first.close();
+    }
+    const languageProof = process.env.BLOG_LANGUAGE_PROOF_DIR;
+    if (languageProof) {
+      fs.mkdirSync(languageProof, { recursive: true });
+      for (const lang of ['ko', 'en']) for (const theme of ['light', 'dark']) for (const width of [390, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto(origin + '/blog');
+        await page.evaluate(({lang,theme}) => {
+          localStorage.setItem('language', lang);
+          localStorage.setItem('theme-mode', theme);
+        }, {lang,theme});
+        await page.reload();
+        await page.waitForFunction(lang => document.documentElement.lang === lang, lang);
+        const themeButton = page.locator('#theme-button');
+        const langBounds = await changeLanguage(page).boundingBox(), themeBounds = await themeButton.boundingBox();
+        assert.ok(langBounds.x < themeBounds.x);
+        assert.equal(Math.round(langBounds.height), Math.round(themeBounds.height));
+        await changeLanguage(page).click();
+        const menu = page.getByRole('menu', { name: /^(언어 변경|Change language)$/ });
+        await menu.waitFor();
+        const rect = await menu.boundingBox();
+        assert.ok(rect.x >= 0 && rect.x + rect.width <= width + 1);
+        await page.screenshot({ path: path.join(languageProof, [lang,theme,width].join('-')+'.png'), animations: 'disabled' });
+      }
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.evaluate(() => { localStorage.removeItem('language'); localStorage.removeItem('theme-mode'); });
     }
     const url = origin + '/blog/synthetic-0';
     const title = 'Browser edited post';
@@ -227,7 +284,7 @@ module.exports = async function browserSmoke(origin, runtime, writer) {
         }
         await page.setViewportSize({ width: 1280, height: 900 });
       }
-      await page.getByRole('button', { name: /^(Switch to English|한국어로 변경)$/ }).click();
+      await chooseLanguage(page, source);
       await page.getByRole('heading', { name: title, exact: true }).waitFor();
       await setLang('ko');
       if (source === 'ko') {

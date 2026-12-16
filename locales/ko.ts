@@ -94,6 +94,7 @@ export const ko: Translations = {
     views: '조회수',
     settings: '설정',
     language: '언어',
+    changeLanguage: '언어 변경',
     theme: '테마',
     light: '라이트',
     dark: '다크',
