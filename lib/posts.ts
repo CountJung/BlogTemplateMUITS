@@ -44,7 +44,13 @@ function reviewedTranslation(text: PostTranslationText, source: PostLanguage) {
 const maxMachineLength = 40_000;
 
 function reviewStatus(post: StoredPost): ReviewStatus {
-  if (publishedTranslation(post)) return 'published';
+  const tr = publishedTranslation(post);
+  if (tr) {
+    // A published translation records the original revision it was written from.
+    // Manual translations saved before that record existed cannot be compared.
+    if (post.translationKey) return post.translationKey === revision(post) ? 'published' : 'outdated';
+    return tr.manual ? 'unverified' : 'published';
+  }
   if (post.content.length > maxMachineLength) return 'limit';
   const draft = post.translationDraft;
   if (!draft) return 'missing';
@@ -146,7 +152,10 @@ function findPostPath(id: string): string | null {
 }
 
 function readPost(fullPath: string, fallbackDate = new Date().toISOString().slice(0, 10)): StoredPost {
-  const raw = fs.readFileSync(/* turbopackIgnore: true */ fullPath, 'utf8');
+  return parsePost(fs.readFileSync(/* turbopackIgnore: true */ fullPath, 'utf8'), path.basename(fullPath, '.md'), fallbackDate);
+}
+
+function parsePost(raw: string, id: string, fallbackDate = new Date().toISOString().slice(0, 10)): StoredPost {
   // Disable gray-matter's global cache of mutable front matter and old revisions.
   const { data, content } = matter(raw, {});
   return {
@@ -157,9 +166,15 @@ function readPost(fullPath: string, fallbackDate = new Date().toISOString().slic
     views: data.views || 0,
     excerpt: data.excerpt || content.substring(0, 200) + '...',
     ...data,
-    id: path.basename(fullPath, '.md'),
+    id,
     content,
   };
+}
+
+// Record the original revision a reviewed translation matches, as the stored file will read it back.
+function withTranslationSource(raw: string, id: string): string {
+  const { data, content } = matter(raw, {});
+  return matter.stringify(content, { ...data, translationKey: revision(parsePost(raw, id)) }, {});
 }
 
 function newestFirst(a: PostMeta, b: PostMeta): number {
@@ -306,7 +321,7 @@ export function savePost(postData: PostFormData): PostSaveResult {
       ...(manualTranslation && sourceLanguage ? { translation: reviewedTranslation(manualTranslation, sourceLanguage) } : {}),
     }, {});
     
-      writePost(fullPath, fileContent);
+      writePost(fullPath, manualTranslation ? withTranslationSource(fileContent, id) : fileContent);
     
       return { success: true, id };
     });
@@ -353,7 +368,7 @@ export function updatePost(id: string, postData: PostFormData, options: { expect
         ...(sameRevision && current.translationFailure && !manualTranslation ? { translationFailure: current.translationFailure } : {}),
       }, {});
 
-      writePost(fullPath, fileContent);
+      writePost(fullPath, manualTranslation ? withTranslationSource(fileContent, id) : fileContent);
       return { success: true, id, revision: postEditRevision(readPost(fullPath)) };
     });
   } catch (error) {
@@ -376,7 +391,7 @@ export function updatePostTranslation(id: string, expectedOwner: string | undefi
     delete data.translationDraft;
     delete data.translationFailure;
     delete data.translationKey;
-    writePost(fullPath, matter.stringify(content, data, {}));
+    writePost(fullPath, withTranslationSource(matter.stringify(content, data, {}), id));
     return { success: true, id, revision: postEditRevision(readPost(fullPath)) };
   });
 }
@@ -492,7 +507,7 @@ export function publishTranslationDraft(id: string, token: string, text: PostTra
     delete data.translationReviewOnly;
     delete data.translationKey;
     delete data.translationFailure;
-    writePost(fullPath, matter.stringify(content, data, {}));
+    writePost(fullPath, withTranslationSource(matter.stringify(content, data, {}), id));
     return true;
   });
 }

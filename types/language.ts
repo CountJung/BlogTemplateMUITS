@@ -32,6 +32,11 @@ export interface Translations {
       ready: string;
       failed: string;
       stale: string;
+      check: string;
+      checkNote: string;
+      outdated: string;
+      unverified: string;
+      fixInEditor: string;
       published: string;
       limit: string;
       queue: string;
