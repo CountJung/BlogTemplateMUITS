@@ -10,6 +10,23 @@
 
 Linux x64 Node 22.24.0 클라우드 환경에서 `npm ci`, lint, 타입 검사, 단위 테스트 60건(신규 1건), 일반·standalone 빌드를
 통과했다. Chrome 화면 회귀와 운영 NAS 반영은 실행하지 않았다.
+NAS 후보에서는 16.5.3을 보존하고, Markdown 선두 구분자·들여쓰기와 기존 번역 보존을 재검증했다.
+Mac 후보의 lint·타입·일반 빌드·단위 61건·합성 HTTP 408개 판정, 한·영 모바일/데스크톱 밝기별
+Chrome 점검 필터를 통과했다. 운영 NAS는 미반영이다.
+
+## 2026-12-17 · Next.js 보안 업데이트 후보
+
+- NAS 배포 기록의 기준 소스 `e14784f`에서 Next.js 16.5.1을 16.5.3으로 올렸다.
+  [12월 15일 보안 수정 릴리스](https://github.com/vercel/next.js/releases/tag/v16.5.2) 이후의
+  안정 버전이며, 잠금 파일은 Next.js, `@next/env`, `@next/swc`만 변경했다.
+- Mac mini 격리 작업본에서 Node.js 26.15.0·npm 12.2.3으로 설치, lint, 타입 검사,
+  단위 테스트 59건, 일반·standalone 빌드, 합성 HTTP 각 408개 판정을 통과했다.
+  전체·운영 의존성 감사 결과는 각각 0건이었다.
+- NAS Dockerfile로 Mac에서 Linux/amd64 운영형 이미지를 빌드했다. 외부 네트워크와 호스트 마운트를
+  쓰지 않은 합성 컨테이너에서 Next.js 16.5.3, 홈·글 상세 200, 상세 no-store, 없는 글 404,
+  익명 관리자 API 401, 합성 Google 콜백 주소를 확인했다.
+- 운영 컨테이너, 실제 Google 로그인, 글·첨부, 번역기 및 Compose는 이번 후보 검증에서 변경하지 않았다.
+  [NAS 운영 전환](PENDING.md#ops-001)과 실제 실행 버전 확인은 별도다.
 
 ## BLOG-STORE-03 · 글 ID와 Markdown 본문 보호
 

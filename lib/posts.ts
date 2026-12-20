@@ -26,8 +26,8 @@ type SearchEntry = PostMeta & {
   translateAfter?: number;
   review: TranslationReviewRow;
 };
-function revision(post: Pick<BlogPost, 'sourceLanguage' | 'title' | 'excerpt' | 'content'>): string {
-  return createHash('sha256').update(JSON.stringify([post.sourceLanguage, post.title, post.excerpt, post.content.trim()])).digest('hex');
+function revision(post: Pick<BlogPost, 'sourceLanguage' | 'title' | 'excerpt' | 'content'>, exactBody = false): string {
+  return createHash('sha256').update(JSON.stringify([post.sourceLanguage, post.title, post.excerpt, exactBody ? post.content : post.content.trim()])).digest('hex');
 }
 export function postEditRevision(post: BlogPost): string {
   return createHash('sha256').update(JSON.stringify([
@@ -48,7 +48,7 @@ function reviewStatus(post: StoredPost): ReviewStatus {
   if (tr) {
     // A published translation records the original revision it was written from.
     // Manual translations saved before that record existed cannot be compared.
-    if (post.translationKey) return post.translationKey === revision(post) ? 'published' : 'outdated';
+    if (post.translationKey) return post.translationKey === revision(post, tr.manual === true) ? 'published' : 'outdated';
     return tr.manual ? 'unverified' : 'published';
   }
   if (post.content.length > maxMachineLength) return 'limit';
@@ -174,7 +174,7 @@ function parsePost(raw: string, id: string, fallbackDate = new Date().toISOStrin
 // Record the original revision a reviewed translation matches, as the stored file will read it back.
 function withTranslationSource(raw: string, id: string): string {
   const { data, content } = matter(raw, {});
-  return matter.stringify(content, { ...data, translationKey: revision(parsePost(raw, id)) }, {});
+  return matter.stringify({ content }, { ...data, translationKey: revision(parsePost(raw, id), true) }, {});
 }
 
 function newestFirst(a: PostMeta, b: PostMeta): number {
@@ -247,7 +247,7 @@ export function incrementViews(id: string): PostSaveResult {
       matterResult.data.views = newViews;
 
       // 파일 저장
-      const fileContent = matter.stringify(matterResult.content, matterResult.data, {});
+      const fileContent = matter.stringify({ content: matterResult.content }, matterResult.data, {});
       writePost(fullPath, fileContent);
 
       return { success: true, id };
@@ -316,7 +316,7 @@ export function savePost(postData: PostFormData): PostSaveResult {
       if (inspect(fullPath)) return { success: false, error: 'Post already exists' };
     
       // Front matter와 content를 결합 (date 포함)
-      const fileContent = matter.stringify(content, { ...frontmatter, date: postDate,
+      const fileContent = matter.stringify({ content }, { ...frontmatter, date: postDate,
       ...(sourceLanguage ? { sourceLanguage } : {}),
       ...(manualTranslation && sourceLanguage ? { translation: reviewedTranslation(manualTranslation, sourceLanguage) } : {}),
     }, {});
@@ -357,7 +357,7 @@ export function updatePost(id: string, postData: PostFormData, options: { expect
       // Original-only editor must not invalidate or silently replace the other published language.
       const protectMachine = Boolean(retain && !tr.manual);
       const sameRevision = revision({ ...postData, sourceLanguage }) === revision(current);
-      const fileContent = matter.stringify(content, {
+      const fileContent = matter.stringify({ content }, {
         ...frontmatter, id, author: current.author, ...(current.authorEmail ? { authorEmail: current.authorEmail } : {}),
         date: current.date, views: current.views,
         ...(sourceLanguage ? { sourceLanguage } : {}),
@@ -391,7 +391,7 @@ export function updatePostTranslation(id: string, expectedOwner: string | undefi
     delete data.translationDraft;
     delete data.translationFailure;
     delete data.translationKey;
-    writePost(fullPath, withTranslationSource(matter.stringify(content, data, {}), id));
+    writePost(fullPath, withTranslationSource(matter.stringify({ content }, data, {}), id));
     return { success: true, id, revision: postEditRevision(readPost(fullPath)) };
   });
 }
@@ -442,7 +442,7 @@ export function finishPostTranslation(id: string, key: string, result: PostTrans
       const attempts = (post.translationFailure?.key === key ? post.translationFailure.attempts : 0) + 1;
       data.translationFailure = { key, attempts, retryAt: now + 60_000 * 2 ** (attempts - 1) };
     }
-    writePost(fullPath, matter.stringify(content, data, {}));
+    writePost(fullPath, matter.stringify({ content }, data, {}));
     return true;
   });
 }
@@ -471,7 +471,7 @@ export function queueTranslationDraft(id: string, source: PostLanguage): boolean
     const { data, content } = matter(fs.readFileSync(/* turbopackIgnore: true */ fullPath, 'utf8'), {});
     data.translationDraft = { token: randomUUID(), key: revision(post), source };
     delete data.translationFailure;
-    writePost(fullPath, matter.stringify(content, data, {}));
+    writePost(fullPath, matter.stringify({ content }, data, {}));
     return true;
   });
 }
@@ -486,7 +486,7 @@ export function discardTranslationDraft(id: string, token: string): boolean {
     delete data.translationDraft;
     delete data.translationFailure;
     data.translationReviewOnly = true;
-    writePost(fullPath, matter.stringify(content, data, {}));
+    writePost(fullPath, matter.stringify({ content }, data, {}));
     return true;
   });
 }
@@ -507,7 +507,7 @@ export function publishTranslationDraft(id: string, token: string, text: PostTra
     delete data.translationReviewOnly;
     delete data.translationKey;
     delete data.translationFailure;
-    writePost(fullPath, withTranslationSource(matter.stringify(content, data, {}), id));
+    writePost(fullPath, withTranslationSource(matter.stringify({ content }, data, {}), id));
     return true;
   });
 }
