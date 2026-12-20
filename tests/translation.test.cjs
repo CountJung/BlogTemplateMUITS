@@ -291,5 +291,27 @@ test('published translations show when the original changed after they were save
   assert.equal(status(legacy), 'unverified', 'manual translations saved before the record cannot be compared');
   assert.ok(updatePostTranslation(legacy, 'w@example.test', postEditRevision(getPostById(legacy)), 'ko', manual).success);
   assert.equal(status(legacy), 'published');
-  for (const each of [id, reviewed, legacy]) assert.ok(deletePost(each).success);
+  const indent = 'translation-indent-15';
+  const plain = { ...make(indent, 'ko'), excerpt: 'Same summary', content: 'Example' };
+  assert.ok(savePost({ ...plain, manualTranslation: manual }).success);
+  assert.equal(status(indent), 'published');
+  assert.ok(updatePost(indent, { ...plain, content: '    Example' }, { preserveTranslation: true }).success);
+  assert.match(getPostById(indent).content, /^ {4}Example/m);
+  assert.equal(status(indent), 'outdated', 'a paragraph turned into a code block needs translation review');
+  for (const each of [id, reviewed, legacy, indent]) assert.ok(deletePost(each).success);
+});
+
+test('translation and view writes preserve Markdown beginning with repeated horizontal-rule blocks', () => {
+  const id = 'translation-horizontal-rule-16';
+  const original = { ...make(id, 'ko'), content: '---\na: b\n---\n---\nc: d\n---\n본문\n' };
+  const text = { title: 'English title', excerpt: 'Note', content: 'English body' };
+  assert.ok(savePost({ ...original, manualTranslation: text }).success);
+  assert.equal(getPostById(id).content, original.content);
+  assert.equal(getTranslationReviews().find(p => p.id === id).status, 'published');
+  assert.ok(incrementViews(id).success);
+  assert.equal(getPostById(id).content, original.content);
+  assert.ok(updatePostTranslation(id, original.authorEmail, postEditRevision(getPostById(id)), 'ko', text).success);
+  assert.equal(getPostById(id).content, original.content);
+  assert.equal(getTranslationReviews().find(p => p.id === id).status, 'published');
+  assert.ok(deletePost(id).success);
 });

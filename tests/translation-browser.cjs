@@ -102,6 +102,33 @@ module.exports = async function checkTranslationBrowser(origin, runtime, admin) 
     assert.equal(published.content.trim(), caption);
     assert.equal(published.translation.title, 'Reviewed NAS guide');
     assert.equal(published.translation.manual, true);
+    const savedPost = matter(fs.readFileSync(existing, 'utf8'), {});
+    assert.ok(savedPost.data.translationKey);
+    fs.writeFileSync(existing, matter.stringify(savedPost.content, { ...savedPost.data, title: '바뀐 합성 NAS 가이드' }, {}));
+    const legacyPath = path.join(runtime, 'content/posts/2026/10/23/synthetic-2.md');
+    const legacy = matter(fs.readFileSync(legacyPath, 'utf8'), {});
+    fs.writeFileSync(legacyPath, matter.stringify(legacy.content, { ...legacy.data, sourceLanguage: 'ko',
+      translation: { ...output, language: 'en', manual: true } }, {}));
+    for (const language of ['ko', 'en']) {
+      await page.evaluate(value => localStorage.setItem('language', value), language);
+      for (const width of [1440, 390]) {
+        for (const scheme of ['light', 'dark']) {
+          const korean = language === 'ko';
+          await page.setViewportSize({ width, height: 950 });
+          await page.emulateMedia({ colorScheme: scheme });
+          await page.reload();
+          await page.getByRole('combobox').first().click();
+          await page.getByRole('option', { name: korean ? '게시 번역 점검 필요' : 'Published translations to check', exact: true }).click();
+          await page.locator('#__next').getByText(korean ? '원문 바뀜' : 'Original changed since translation', { exact: true }).waitFor();
+          await page.locator('#__next').getByText(korean ? '원문 기준 미기록' : 'Source not recorded', { exact: true }).waitFor();
+          const edit = page.getByRole('link', { name: korean ? '글 편집에서 번역 고치기' : 'Fix in post editor' });
+          assert.deepEqual((await edit.evaluateAll(links => links.map(link => link.getAttribute('href')))).sort(),
+            ['/blog/edit/synthetic-0', '/blog/edit/synthetic-2']);
+          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+          if (proof) await page.screenshot({ animations: 'disabled', path: path.join(proof, language + '-' + width + '-' + scheme + '-check.png') });
+        }
+      }
+    }
     assert.deepEqual(errors, []);
     await anonymous.close();
     await context.close();
