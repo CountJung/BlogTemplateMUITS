@@ -251,3 +251,67 @@ test('editor revision detects Markdown indentation changes without treating view
   assert.equal(updatePost(id, { ...original, title: 'Stale title' }, { expected: prev }).error, 'POST_CHANGED');
   assert.match(getPostById(id).content, /^ {4}example/m);
 });
+
+test('published translations show when the original changed after they were saved', () => {
+  const status = id => getTranslationReviews().find(p => p.id === id).status;
+  const manual = { title: 'English title', excerpt: 'Note', content: 'English body' };
+  const id = 'translation-source-12';
+  const post = { ...make(id, 'ko'), excerpt: '' };
+  assert.ok(savePost({ ...post, manualTranslation: manual }).success);
+  assert.equal(status(id), 'published');
+  const edited = updatePost(id, { ...post, content: '고친 한글 본문' }, { expected: postEditRevision(getPostById(id)), preserveTranslation: true });
+  assert.ok(edited.success);
+  assert.equal(status(id), 'outdated');
+  assert.deepEqual(getPostById(id).translation, { ...manual, language: 'en', manual: true });
+  assert.notEqual(getPendingPostTranslation()?.id, id, 'a manual translation is never replaced automatically');
+  assert.equal(queueTranslationDraft(id, 'ko'), false, 'published translations stay out of batch drafts');
+  assert.ok(updatePostTranslation(id, post.authorEmail, edited.revision, 'ko', { ...manual, content: 'Edited English body' }).success);
+  assert.equal(status(id), 'published');
+  assert.ok(updatePost(id, { ...post, content: '다시 고친 본문', manualTranslation: manual }, { expected: postEditRevision(getPostById(id)) }).success);
+  assert.equal(status(id), 'published');
+
+  const reviewed = 'translation-review-13';
+  // An older date puts this draft ahead of jobs left by earlier tests.
+  assert.ok(savePost({ ...make(reviewed), date: '2026-12-01' }).success);
+  assert.ok(queueTranslationDraft(reviewed, 'ko'));
+  const job = getPendingPostTranslation();
+  assert.equal(job.id, reviewed);
+  assert.ok(finishPostTranslation(reviewed, job.key, manual));
+  assert.ok(publishTranslationDraft(reviewed, job.key, manual));
+  assert.equal(status(reviewed), 'published');
+  assert.ok(updatePost(reviewed, { ...make(reviewed, 'ko'), date: '2026-12-01', title: '바뀐 제목' }, { preserveTranslation: true }).success);
+  assert.equal(status(reviewed), 'outdated');
+
+  const legacy = 'translation-legacy-14';
+  assert.ok(savePost({ ...make(legacy, 'ko'), manualTranslation: manual }).success);
+  const find = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e =>
+    e.isDirectory() ? find(path.join(dir, e.name)) : e.name === legacy + '.md' ? [path.join(dir, e.name)] : []);
+  const [file] = find(scratch);
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^translationKey: .*\n/m, ''));
+  assert.equal(status(legacy), 'unverified', 'manual translations saved before the record cannot be compared');
+  assert.ok(updatePostTranslation(legacy, 'w@example.test', postEditRevision(getPostById(legacy)), 'ko', manual).success);
+  assert.equal(status(legacy), 'published');
+  const indent = 'translation-indent-15';
+  const plain = { ...make(indent, 'ko'), excerpt: 'Same summary', content: 'Example' };
+  assert.ok(savePost({ ...plain, manualTranslation: manual }).success);
+  assert.equal(status(indent), 'published');
+  assert.ok(updatePost(indent, { ...plain, content: '    Example' }, { preserveTranslation: true }).success);
+  assert.match(getPostById(indent).content, /^ {4}Example/m);
+  assert.equal(status(indent), 'outdated', 'a paragraph turned into a code block needs translation review');
+  for (const each of [id, reviewed, legacy, indent]) assert.ok(deletePost(each).success);
+});
+
+test('translation and view writes preserve Markdown beginning with repeated horizontal-rule blocks', () => {
+  const id = 'translation-horizontal-rule-16';
+  const original = { ...make(id, 'ko'), content: '---\na: b\n---\n---\nc: d\n---\n본문\n' };
+  const text = { title: 'English title', excerpt: 'Note', content: 'English body' };
+  assert.ok(savePost({ ...original, manualTranslation: text }).success);
+  assert.equal(getPostById(id).content, original.content);
+  assert.equal(getTranslationReviews().find(p => p.id === id).status, 'published');
+  assert.ok(incrementViews(id).success);
+  assert.equal(getPostById(id).content, original.content);
+  assert.ok(updatePostTranslation(id, original.authorEmail, postEditRevision(getPostById(id)), 'ko', text).success);
+  assert.equal(getPostById(id).content, original.content);
+  assert.equal(getTranslationReviews().find(p => p.id === id).status, 'published');
+  assert.ok(deletePost(id).success);
+});

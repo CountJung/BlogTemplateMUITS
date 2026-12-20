@@ -15,7 +15,9 @@ import BlogMarkdown from '../../components/BlogMarkdown';
 
 type Draft = { token: string; source: PostLanguage; original: PostTranslationText; text: PostTranslationText };
 const endpoint = '/api/admin/translations';
-const statuses: ReviewStatus[] = ['missing', 'pending', 'ready', 'failed', 'stale', 'published', 'limit'];
+const statuses: ReviewStatus[] = ['missing', 'pending', 'ready', 'failed', 'stale', 'outdated', 'unverified', 'published', 'limit'];
+const published = (status: ReviewStatus) => ['published', 'outdated', 'unverified'].includes(status);
+const needsCheck = (status: ReviewStatus) => status === 'outdated' || status === 'unverified';
 const eligible = (status: ReviewStatus) => ['missing', 'failed', 'stale'].includes(status);
 const pageSize = 20;
 
@@ -35,7 +37,7 @@ export default function AdminTranslations() {
   const [loaded, setLoaded] = useState(false);
   const [selection, select] = useState<string[]>([]);
   const [sources, setSources] = useState<Record<string, PostLanguage>>({});
-  const [filter, setFilter] = useState<ReviewStatus | 'active' | 'all'>('active');
+  const [filter, setFilter] = useState<ReviewStatus | 'active' | 'check' | 'all'>('active');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
   const [busy, setBusy] = useState(false);
@@ -115,7 +117,7 @@ export default function AdminTranslations() {
   function revise(key: keyof PostTranslationText, value: string) {
     setReview(previous => previous && ({ ...previous, draft: { ...previous.draft, text: { ...previous.draft.text, [key]: value } } }));
   }
-  const filtered = rows.filter(row => (filter === 'all' || (filter === 'active' ? row.status !== 'published' : filter === row.status)) &&
+  const filtered = rows.filter(row => (filter === 'all' || (filter === 'active' ? !published(row.status) : filter === 'check' ? needsCheck(row.status) : filter === row.status)) &&
     row.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const current = Math.min(page, pages);
@@ -134,7 +136,7 @@ export default function AdminTranslations() {
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
         <TextField value={query} onChange={e => { setQuery(e.target.value); setPage(1); }} label={t('search')} size="small" sx={{ flex: 1 }} />
         <TextField select size="small" label={tr('status')} value={filter} onChange={e => { setFilter(e.target.value as typeof filter); setPage(1); }} sx={{ minWidth: 168 }}>
-          {(['active', 'all', ...statuses] as const).map(value => <MenuItem key={value} value={value}>{tr(value)}</MenuItem>)}
+          {(['active', 'check', 'all', ...statuses] as const).map(value => <MenuItem key={value} value={value}>{tr(value)}</MenuItem>)}
         </TextField>
         <Button variant="outlined" disabled={busy} onClick={() => void action(refresh)}>{t('refresh')}</Button>
       </Stack>
@@ -146,6 +148,7 @@ export default function AdminTranslations() {
           onClick={() => void queue(rows.filter(row => selection.includes(row.id)))}>{tr('queueSelected', { count: selection.length })}</Button>
         {selection.length > 0 && <Button onClick={() => select([])}>{tr('clear')}</Button>}
       </Stack>
+      {(filter === 'check' || (filter !== 'all' && filter !== 'active' && needsCheck(filter))) && <Alert severity="info">{tr('checkNote')}</Alert>}
       {loaded && !visible.length && <Alert severity="info">{tr('empty')}</Alert>}
       {!loaded && !error && <Typography role="status">{t('loading')}</Typography>}
       {visible.map(row => {
@@ -164,7 +167,7 @@ export default function AdminTranslations() {
                 </Box>
               </Stack>
               <Stack direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
-                <Chip size="small" color={row.status === 'ready' ? 'success' : row.status === 'failed' ? 'warning' : 'default'} label={tr(row.status)} />
+                <Chip size="small" color={row.status === 'ready' ? 'success' : row.status === 'failed' || row.status === 'outdated' ? 'warning' : 'default'} label={tr(row.status)} />
                 {eligible(row.status) && <>
                   <TextField select size="small" label={t('originalLanguage')} value={source} sx={{ minWidth: 140 }}
                     disabled={busy || !enabled} onChange={e => setSources(previous => ({ ...previous, [row.id]: e.target.value as PostLanguage }))}>
@@ -173,6 +176,7 @@ export default function AdminTranslations() {
                   <Button variant="outlined" disabled={!enabled || busy} onClick={() => void queue([row])}>{tr(row.status === 'missing' ? 'queue' : 'retry')}</Button>
                 </>}
                 {row.status === 'ready' && <Button variant="contained" disabled={busy} onClick={() => void open(row.id)}>{tr('review')}</Button>}
+                {needsCheck(row.status) && <Button variant="outlined" component={Link} href={'/blog/edit/' + encodeURIComponent(row.id)}>{tr('fixInEditor')}</Button>}
               </Stack>
             </Stack>
           </Paper>
