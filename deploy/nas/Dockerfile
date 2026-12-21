@@ -1,11 +1,11 @@
-FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS base
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS base
 ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app
 
 FROM base AS build
 COPY package.json package-lock.json ./
 RUN if [ "$(npm -v)" != "12.2.3" ]; then npm install --global npm@12.2.3; fi \
-    && test "$(node -v)" = v26.15.0 && test "$(npm -v)" = 12.2.3 \
+    && test "$(node -v)" = v26.15.1 && test "$(npm -v)" = 12.2.3 \
     && npm ci --include=optional --no-audit --no-fund
 COPY . .
 RUN mkdir -p public && npm run build \

@@ -5,7 +5,7 @@ Next.js Pages Router, Material UI, NextAuth Google OAuth를 사용하는 파일 
 
 ## 시작하기
 
-이 프로젝트의 기준은 Node.js 26.15.0 LTS, npm 12.2.3, Next.js 16.5.1이다.
+이 프로젝트의 기준은 Node.js 26.15.1 LTS, npm 12.2.3, Next.js 16.5.3이다.
 Volta는 프로젝트 안에서 [package.json](package.json)의 고정 버전을 사용한다.
 Volta가 없다면 같은 버전을 설치한다. 의존성 잠금 기준은 [package-lock.json](package-lock.json)이다.
 
